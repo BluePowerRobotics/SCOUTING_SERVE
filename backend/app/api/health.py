@@ -43,7 +43,9 @@ def health(request: Request) -> JSONResponse:
         "season": config_row.get("season", "2026-2027"),
         "game": config_row.get("game_name", "BIOBUZZ"),
         "schema_ver": int(config_row.get("schema_ver") or 1),
-        "config_ver": ctx.config.config_ver,
+        # 设置项（PATCH /api/config/settings）也会改 app_config.config_ver，
+        # 这里读库才能与 /api/config/forms、备份清单保持同一版本口径。
+        "config_ver": config_row.get("config_ver") or ctx.config.config_ver,
         "sqlite_version": ctx.capability.get("sqlite_version"),
         "json1": bool(ctx.capability.get("json1")),
         "wal": bool(ctx.capability.get("wal")),

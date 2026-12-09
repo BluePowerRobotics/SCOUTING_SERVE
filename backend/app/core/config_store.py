@@ -104,6 +104,15 @@ class ConfigStore:
             self.reload_count += 1
         return self
 
+    def set_runtime_config_ver(self, version: str) -> None:
+        """设置项变更后同步运行期 ``config_ver``（不写 forms.json）。
+
+        与 reload-config 同一套口径：变更后 /api/health 与 /api/config/forms
+        都报这个值；下次 reload/重启时以 forms.json 里的版本为准。
+        """
+        with self._lock:
+            self.forms_doc = {**self.forms_doc, "config_ver": str(version)}
+
 
 # ---------------------------------------------------------------------- 读取
 def _read_json(path: Path, label: str) -> Any:

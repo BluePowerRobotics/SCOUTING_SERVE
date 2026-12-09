@@ -28,6 +28,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from . import API_VERSION
 from .api import admin as admin_api
 from .api import config_api, export_api, health, images, matches, reports, responses, teams
+from .api import settings as settings_api
 from .core.config_store import ConfigError, ConfigStore
 from .core.errors import error_body, install_error_handlers
 from .core.logging_setup import configure_logging, log_event
@@ -201,6 +202,7 @@ def create_app() -> FastAPI:
     # 契约 §0~§7 的路由（顺序只影响 /api 前缀内的匹配，互不遮蔽）
     app.include_router(health.router)
     app.include_router(config_api.router)
+    app.include_router(settings_api.router)
     app.include_router(teams.router)
     app.include_router(matches.router)
     app.include_router(responses.router)

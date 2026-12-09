@@ -1,0 +1,681 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  ApiError,
+  createResponse,
+  getMatchLabels,
+  getResponses,
+  getTeams,
+  patchResponse,
+  uploadImages,
+} from '../api/client';
+import type {
+  FieldDef,
+  FormImages,
+  FormValues,
+  PathValue,
+  RawResponseItem,
+  SubmitPayload,
+  SubmitResponse,
+  Team,
+} from '../api/types';
+import { FieldRenderer, countImages } from '../components/FieldRenderer';
+import { MemberPicker } from '../components/MemberPicker';
+import { PageShell } from '../components/PageShell';
+import { ErrorBlock, LoadingBlock } from '../components/StateBlocks';
+import { TeamPicker } from '../components/TeamPicker';
+import { useForms } from '../state/forms';
+import { useMember } from '../state/member';
+import { useMembers } from '../state/members';
+import {
+  buildPayload,
+  checkNumber,
+  normalizeDotsValue,
+  normalizePathValue,
+  payloadToValues,
+  toUserMessage,
+  visibleFields,
+} from '../lib/fields';
+
+export type FormType = 'on_field' | 'off_field' | 'direct';
+
+const FORM_FALLBACK_LABEL: Record<FormType, string> = {
+  on_field: '场上观察',
+  off_field: '场下沟通',
+  direct: '直接交流',
+};
+
+const MATCH_LABEL_STORAGE = 'scouting.match_label.v1';
+
+function readLastMatchLabel(): string {
+  try {
+    return window.localStorage.getItem(MATCH_LABEL_STORAGE) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function saveLastMatchLabel(label: string) {
+  try {
+    window.localStorage.setItem(MATCH_LABEL_STORAGE, label);
+  } catch {
+    // 忽略：localStorage 不可用时不影响提交
+  }
+}
+
+function scrollToTop() {
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function pickLatest(items: RawResponseItem[]): RawResponseItem | undefined {
+  if (items.length === 0) return undefined;
+  return [...items].sort((a, b) => {
+    const left = String(a.updated_at ?? a.created_at ?? '');
+    const right = String(b.updated_at ?? b.created_at ?? '');
+    return right.localeCompare(left);
+  })[0];
+}
+
+interface FormPageProps {
+  formType: FormType;
+}
+
+type UploadPhase = 'idle' | 'uploading' | 'done' | 'failed';
+
+interface SuccessInfo {
+  id: number;
+  mode: 'created' | 'updated';
+  pendingMedia: boolean;
+  filesCount: number;
+}
+
+interface PrefillInfo {
+  submitter: string;
+  at: string;
+}
+
+export function FormPage({ formType }: FormPageProps) {
+  const { member, setMember } = useMember();
+  const { data: formsData, loading: formsLoading, error: formsError, reload: reloadForms } = useForms();
+  const {
+    members,
+    loading: membersLoading,
+    error: membersError,
+    reload: reloadMembers,
+  } = useMembers();
+
+  const [formError, setFormError] = useState('');
+  const [values, setValues] = useState<FormValues>({});
+  const [images, setImages] = useState<FormImages>({});
+  const [teamKey, setTeamKey] = useState('');
+  const [matchLabel, setMatchLabel] = useState(readLastMatchLabel);
+  const [matchLabels, setMatchLabels] = useState<string[]>([]);
+
+  const [teams, setTeams] = useState<Team[]>([]);
+  const [teamsLoading, setTeamsLoading] = useState(true);
+  const [teamsError, setTeamsError] = useState<string | null>(null);
+  const [teamsNonce, setTeamsNonce] = useState(0);
+
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [prefillInfo, setPrefillInfo] = useState<PrefillInfo | null>(null);
+  const [prefillState, setPrefillState] = useState<'idle' | 'loading' | 'loaded' | 'none' | 'error'>('idle');
+  const prefillSeq = useRef(0);
+
+  const [submitting, setSubmitting] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
+  const cooldownTimer = useRef<number | undefined>(undefined);
+
+  const [success, setSuccess] = useState<SuccessInfo | null>(null);
+  const [uploadPhase, setUploadPhase] = useState<UploadPhase>('idle');
+  const [uploadError, setUploadError] = useState('');
+  const [uploadedCount, setUploadedCount] = useState(0);
+  const filesForUpload = useRef<File[]>([]);
+
+  const formDef = formsData?.forms?.[formType] ?? null;
+  const fields = useMemo(() => visibleFields(formDef?.fields ?? []), [formDef]);
+
+  /* ---------------- 队伍名单（加载失败退化为手输） ---------------- */
+  useEffect(() => {
+    let alive = true;
+    setTeamsLoading(true);
+    setTeamsError(null);
+    getTeams(undefined, 500)
+      .then((response) => {
+        if (!alive) return;
+        const items = Array.isArray(response?.items) ? response.items : [];
+        setTeams(items.filter((team): team is Team => Boolean(team && typeof team.team_key === 'string')));
+      })
+      .catch((error) => {
+        if (!alive) return;
+        setTeams([]);
+        setTeamsError(`队伍名单加载失败：${toUserMessage(error)}`);
+      })
+      .finally(() => {
+        if (alive) setTeamsLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [teamsNonce]);
+
+  /* ---------------- 场次建议（读不到就算了，允许手输） ---------------- */
+  useEffect(() => {
+    if (formType !== 'on_field') return;
+    let alive = true;
+    getMatchLabels()
+      .then((labels) => {
+        if (alive) setMatchLabels(labels);
+      })
+      .catch(() => {
+        if (alive) setMatchLabels([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [formType]);
+
+  /* ---------------- 场下沟通：打开即载入前人档案（D-044 / D-074） ---------------- */
+  useEffect(() => {
+    if (formType !== 'off_field') return;
+    if (!/^\d{4,5}$/.test(teamKey)) {
+      setEditingId(null);
+      setPrefillInfo(null);
+      setPrefillState('idle');
+      return;
+    }
+    const seq = ++prefillSeq.current;
+    setPrefillState('loading');
+    setEditingId(null);
+    setPrefillInfo(null);
+    setValues({});
+    setImages({});
+
+    getResponses({ mode: 'current_profile', form_type: 'off_field', team_key: teamKey, limit: 1 })
+      .then((response) => {
+        if (seq !== prefillSeq.current) return;
+        const items = Array.isArray(response?.items) ? (response.items as RawResponseItem[]) : [];
+        const item = pickLatest(items);
+        const payload = item?.payload;
+        if (item && payload && typeof payload === 'object') {
+          setValues(payloadToValues(fields, payload));
+          setEditingId(typeof item.id === 'number' ? item.id : null);
+          setPrefillInfo({
+            submitter: String(item.submitter ?? item.submitter_name ?? '队友'),
+            at: String(item.updated_at ?? item.created_at ?? ''),
+          });
+          setPrefillState('loaded');
+        } else {
+          setEditingId(null);
+          setPrefillInfo(null);
+          setPrefillState('none');
+        }
+      })
+      .catch(() => {
+        if (seq !== prefillSeq.current) return;
+        // 读旧档案失败不能挡住填表：退化为新建一条
+        setEditingId(null);
+        setPrefillInfo(null);
+        setPrefillState('error');
+      });
+  }, [formType, teamKey, fields]);
+
+  useEffect(() => {
+    return () => window.clearInterval(cooldownTimer.current);
+  }, []);
+
+  const startCooldown = useCallback(() => {
+    setCooldown(8);
+    window.clearInterval(cooldownTimer.current);
+    cooldownTimer.current = window.setInterval(() => {
+      setCooldown((previous) => {
+        if (previous <= 1) {
+          window.clearInterval(cooldownTimer.current);
+          return 0;
+        }
+        return previous - 1;
+      });
+    }, 1000);
+  }, []);
+
+  const setValue = useCallback((key: string, value: FormValues[string]) => {
+    setValues((previous) => {
+      const next = { ...previous };
+      if (value === undefined) delete next[key];
+      else next[key] = value;
+      return next;
+    });
+  }, []);
+
+  const setFieldImages = useCallback((key: string, files: File[]) => {
+    setImages((previous) => ({ ...previous, [key]: files }));
+  }, []);
+
+  const numberWarnings = useMemo(
+    () =>
+      fields.filter(
+        (field) => field.type === 'number' && checkNumber(field, values[field.key]).outOfRange,
+      ).length,
+    [fields, values],
+  );
+
+  const validate = useCallback((): string | null => {
+    if (!member.trim()) return '先在上面选你的名字，才能提交。';
+    const team = teamKey.trim();
+    if (!/^\d{4,5}$/.test(team)) return '队号必须是 4–5 位数字：请从列表选，或手动输入。';
+    if (formType === 'on_field' && !matchLabel.trim()) {
+      return '场上观察必须填场次名（例如「Q3」「练习赛2」「战术组」）。';
+    }
+
+    for (const field of fields) {
+      if (field.required) {
+        const built = buildPayload([field], values);
+        if (!(field.key in built)) return `「${field.label}」是必填项。`;
+      }
+      if (field.type === 'number') {
+        const check = checkNumber(field, values[field.key]);
+        if (check.invalid) return `「${field.label}」只能填数字，或留空表示未观察。`;
+        if (check.negative) return `「${field.label}」不能填负数。`;
+      }
+      if (field.type === 'text' && typeof values[field.key] === 'string' && field.max_length) {
+        if ((values[field.key] as string).length > field.max_length) {
+          return `「${field.label}」超过 ${field.max_length} 字，请删减。`;
+        }
+      }
+      if (field.type === 'path_list') {
+        const paths = normalizePathValue(values[field.key]);
+        const maxPoints = field.max_points_per_path ?? 4;
+        if (paths.some((path) => path.points.length > maxPoints)) {
+          return `「${field.label}」每条路径最多 ${maxPoints} 个点。`;
+        }
+        const maxPaths = field.allow_multiple_paths === false ? 1 : (field.max_paths ?? 5);
+        if (paths.filter((path) => path.points.length > 0).length > maxPaths) {
+          return `「${field.label}」最多 ${maxPaths} 条路径。`;
+        }
+      }
+      if (field.type === 'tap_dots') {
+        const dots = normalizeDotsValue(values[field.key]);
+        const maxPoints = field.max_points ?? 10;
+        if (dots.points.length > maxPoints) return `「${field.label}」最多 ${maxPoints} 个点。`;
+      }
+    }
+
+    const totalImages = countImages(images);
+    if (totalImages > 5) return '图片累计最多 5 张（契约 §5），请先删几张再提交。';
+    const oversize = Object.values(images)
+      .flat()
+      .find((file) => file.size > 10 * 1024 * 1024);
+    if (oversize) return `「${oversize.name}」超过 10MB，请压缩或重拍后再传。`;
+
+    return null;
+  }, [member, teamKey, formType, matchLabel, fields, values, images]);
+
+  const runUpload = useCallback(async (id: number, files: File[]) => {
+    if (files.length === 0) return;
+    setUploadPhase('uploading');
+    setUploadError('');
+    try {
+      const result = await uploadImages(id, files);
+      setUploadedCount(result?.uploaded?.length ?? files.length);
+      setUploadPhase('done');
+    } catch (error) {
+      setUploadPhase('failed');
+      setUploadError(toUserMessage(error));
+    }
+  }, []);
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (submitting || cooldown > 0) return;
+
+    const problem = validate();
+    if (problem) {
+      setFormError(problem);
+      scrollToTop();
+      return;
+    }
+
+    setFormError('');
+    const payload = buildPayload(fields, values, {
+      // 场下沟通编辑态：显式 null 把清空的题改回「未观察」（D-084）
+      includeEmptyAsNull: formType === 'off_field' && editingId !== null,
+    });
+    const body: SubmitPayload = {
+      form_type: formType,
+      team_key: teamKey.trim(),
+      submitter: member,
+      payload,
+    };
+    if (formType === 'on_field') body.match_label = matchLabel.trim();
+
+    const files = Object.values(images).flat();
+    filesForUpload.current = files;
+    setUploadedCount(0);
+    setUploadPhase('idle');
+    setUploadError('');
+    setSubmitting(true);
+    startCooldown();
+
+    try {
+      let result: SubmitResponse;
+      let mode: 'created' | 'updated' = 'created';
+
+      if (formType === 'off_field' && editingId !== null) {
+        try {
+          const patched = await patchResponse(editingId, { payload, edited_by: member });
+          result = { id: patched.id, saved: true };
+          mode = 'updated';
+        } catch (error) {
+          // 后端还没实现 PATCH 时不要把人卡死：退化成新建（契约的 PATCH 能力仍优先）
+          if (error instanceof ApiError && [404, 405, 501].includes(error.status)) {
+            result = await createResponse(body);
+            mode = 'created';
+          } else {
+            throw error;
+          }
+        }
+      } else {
+        result = await createResponse(body);
+      }
+
+      if (!result || typeof result.id !== 'number') {
+        throw new ApiError('服务器没有返回记录号。请先去报告页确认有没有存上，再决定是否重填。', {
+          code: 'BAD_RESPONSE',
+          status: 200,
+        });
+      }
+
+      if (formType === 'on_field' && matchLabel.trim()) saveLastMatchLabel(matchLabel.trim());
+      setSuccess({
+        id: result.id,
+        mode,
+        pendingMedia: Boolean(result.pending_media),
+        filesCount: files.length,
+      });
+      scrollToTop();
+      if (files.length > 0) await runUpload(result.id, files);
+    } catch (error) {
+      setFormError(toUserMessage(error));
+      scrollToTop();
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const startNextTeam = () => {
+    setSuccess(null);
+    setValues({});
+    setImages({});
+    setTeamKey('');
+    setEditingId(null);
+    setPrefillInfo(null);
+    setPrefillState('idle');
+    setFormError('');
+    setUploadPhase('idle');
+    setUploadError('');
+    setUploadedCount(0);
+    filesForUpload.current = [];
+    scrollToTop();
+  };
+
+  const title = formDef?.label ?? FORM_FALLBACK_LABEL[formType];
+
+  /* ---------------- 先选名字（E-10） ---------------- */
+  if (!member) {
+    return (
+      <PageShell title={title} subtitle="先选名字，再填表">
+        <section className="card gate-card">
+          <h2>你是谁？</h2>
+          <p>提交记录要写清楚是谁观察的。名字只用于报告页留痕，不需要登录。</p>
+          <MemberPicker
+            members={members}
+            loading={membersLoading}
+            error={membersError}
+            value={member}
+            large
+            onChange={setMember}
+            onRetry={reloadMembers}
+          />
+          {!membersLoading && members.length === 0 ? (
+            <p className="field-hint">名单加载不到时可以直接输入名字；网络恢复后会自动使用名单。</p>
+          ) : null}
+          <Link className="btn btn-secondary" to="/">
+            返回首页
+          </Link>
+        </section>
+      </PageShell>
+    );
+  }
+
+  if (formsLoading && !formDef) {
+    return (
+      <PageShell title={title}>
+        <LoadingBlock text="正在加载题目…" />
+      </PageShell>
+    );
+  }
+
+  if (formsError || !formDef) {
+    return (
+      <PageShell title={title}>
+        <ErrorBlock
+          message={formsError ?? '服务器没有返回这张表单的配置，请联系管理员检查 backend/config/forms.json。'}
+          onRetry={reloadForms}
+        />
+        <Link className="btn btn-secondary" to="/">
+          返回首页
+        </Link>
+      </PageShell>
+    );
+  }
+
+  /* ---------------- 提交成功 ---------------- */
+  if (success) {
+    return (
+      <PageShell title={title} subtitle={`填写人：${member}`}>
+        <section className="card success-card" data-testid="success-card">
+          <div className="success-mark" aria-hidden="true">
+            ✓
+          </div>
+          <h2 data-testid="success-title">
+            {success.mode === 'updated' ? '已更新' : '已提交'} #{success.id}
+          </h2>
+          <p className="success-meta">
+            {formDef.label} · 队号 {teamKey}
+            {formType === 'on_field' ? ` · 场次 ${matchLabel.trim()}` : ''} · {member}
+          </p>
+
+          {success.filesCount > 0 ? (
+            <div className={`upload-state upload-${uploadPhase}`}>
+              {uploadPhase === 'uploading' ? (
+                <p>
+                  <span className="spinner" aria-hidden="true" /> 照片上传中（{success.filesCount} 张），先别关页面…
+                </p>
+              ) : null}
+              {uploadPhase === 'done' ? <p>照片已上传 {uploadedCount} 张。</p> : null}
+              {uploadPhase === 'failed' ? (
+                <div className="upload-failed" role="alert">
+                  <p>文字已经保存好了，但照片没传上：{uploadError}</p>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-small"
+                    onClick={() => {
+                      if (success) void runUpload(success.id, filesForUpload.current);
+                    }}
+                  >
+                    重试上传照片
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : success.pendingMedia ? (
+            <p className="field-hint">服务器标记「图片待补挂」。如果你本来就没拍照片，可以忽略。</p>
+          ) : (
+            <p className="field-hint">文字数据已保存。</p>
+          )}
+
+          <div className="success-actions">
+            <button
+              type="button"
+              className="btn btn-primary btn-block"
+              data-testid="fill-another"
+              onClick={startNextTeam}
+            >
+              再填一队
+            </button>
+            <Link className="btn btn-secondary btn-block" to="/" data-testid="back-home">
+              返回首页
+            </Link>
+          </div>
+          <p className="field-hint">报告页大约 10–15 秒后能看到；是否成功以这条提示为准。</p>
+        </section>
+      </PageShell>
+    );
+  }
+
+  const suggestions = Array.from(new Set(['战术组', ...matchLabels])).filter(Boolean);
+
+  /* ---------------- 填表 ---------------- */
+  return (
+    <PageShell title={title} subtitle={`填写人：${member}`}>
+      <section className="form-intro">
+        <h2>{formDef.title ?? formDef.label}</h2>
+        {formDef.description ? <p>{formDef.description}</p> : null}
+        <p className="form-intro-meta">
+          {member} ·{' '}
+          <Link className="link-btn" to="/">
+            换人
+          </Link>
+        </p>
+      </section>
+
+      {formError ? (
+        <div className="banner banner-error" role="alert" data-testid="submit-error">
+          {formError}
+        </div>
+      ) : null}
+      {numberWarnings > 0 ? (
+        <div className="banner banner-warn" role="status">
+          有 {numberWarnings} 个数字超出建议范围，仍然可以提交；服务端会给这条记录打「待复核」标记。
+        </div>
+      ) : null}
+
+      <form className="form-body" onSubmit={handleSubmit} noValidate>
+        <section className="card meta-card">
+          <h3 className="section-title">这是哪支队</h3>
+          <label className="meta-label" htmlFor="team-select">
+            队号 <span className="required-tag">必填</span>
+          </label>
+          <TeamPicker
+            teams={teams}
+            loading={teamsLoading}
+            error={teamsError}
+            value={teamKey}
+            onChange={(next) => {
+              setTeamKey(next);
+              setFormError('');
+            }}
+            disabled={submitting}
+            onRetry={() => setTeamsNonce((n) => n + 1)}
+          />
+
+          {formType === 'on_field' ? (
+            <div className="match-label-field">
+              <label className="meta-label" htmlFor="match-label">
+                场次名 <span className="required-tag">必填</span>
+              </label>
+              <input
+                id="match-label"
+                className="text-input"
+                type="text"
+                list="match-label-options"
+                autoComplete="off"
+                enterKeyHint="next"
+                placeholder="例：Q3、练习赛2、战术组"
+                value={matchLabel}
+                disabled={submitting}
+                data-testid="match-label"
+                onChange={(event) => {
+                  setMatchLabel(event.target.value);
+                  setFormError('');
+                }}
+              />
+              <datalist id="match-label-options">
+                {suggestions.map((label) => (
+                  <option key={label} value={label} />
+                ))}
+              </datalist>
+              <div className="quick-chips">
+                {suggestions.slice(0, 4).map((label) => (
+                  <button
+                    key={label}
+                    type="button"
+                    className="chip"
+                    disabled={submitting}
+                    onClick={() => setMatchLabel(label)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <p className="field-hint">赛程没导入也能手输；一个场次最好全队写法一致。</p>
+            </div>
+          ) : null}
+        </section>
+
+        {formType === 'off_field' ? (
+          <>
+            {prefillState === 'loading' ? (
+              <p className="prefill-note" role="status">
+                <span className="spinner" aria-hidden="true" /> 正在读取这支队以前的档案…
+              </p>
+            ) : null}
+            {prefillInfo ? (
+              <div className="banner banner-info" data-testid="prefill-banner">
+                已载入 {prefillInfo.submitter} 之前填的档案
+                {prefillInfo.at ? `（${prefillInfo.at}）` : ''}。直接改就行，提交会更新同一份，不会新建。
+              </div>
+            ) : null}
+            {prefillState === 'error' ? (
+              <p className="field-hint">没读到旧档案（可能后端还没实现读取），这次会作为新记录提交。</p>
+            ) : null}
+            {prefillState === 'none' && teamKey ? (
+              <p className="field-hint">这支队还没有档案，从空白开始填。</p>
+            ) : null}
+          </>
+        ) : null}
+
+        {fields.map((field: FieldDef) => (
+          <FieldRenderer
+            key={field.key}
+            field={field}
+            value={values[field.key]}
+            images={images[field.key] ?? []}
+            onValueChange={setValue}
+            onImagesChange={setFieldImages}
+            disabled={submitting}
+          />
+        ))}
+
+        {fields.length === 0 ? (
+          <div className="empty-block">这张表单没有可显示的题目，请联系管理员检查后端配置。</div>
+        ) : null}
+
+        <div className="form-actions">
+          <button
+            type="submit"
+            className="btn btn-primary btn-block btn-submit"
+            disabled={submitting || cooldown > 0}
+            data-testid="submit-btn"
+          >
+            {submitting ? '正在提交…' : cooldown > 0 ? `请稍候 ${cooldown}s` : `提交${formDef.label}`}
+          </button>
+          <p className="submit-hint">
+            {cooldown > 0
+              ? `防止重复提交：${cooldown} 秒后才能再点。`
+              : '弱网下先保存文字、再传照片；提交完会给你记录号。'}
+          </p>
+        </div>
+      </form>
+    </PageShell>
+  );
+}

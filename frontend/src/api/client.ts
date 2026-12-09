@@ -1,0 +1,300 @@
+import type {
+  FormsResponse,
+  HealthResponse,
+  ImageUploadResult,
+  PatchResponse,
+  ReportOverview,
+  ResponsesList,
+  ResponsesQuery,
+  SubmitPayload,
+  SubmitResponse,
+  TeamListResponse,
+} from './types';
+
+/**
+ * 所有请求都走相对路径 /api：
+ * - 开发时由 vite.config.ts 的 proxy 转到 http://127.0.0.1:8000；
+ * - 生产时由 FastAPI StaticFiles 同源托管，不写死 host（手机通过隧道/局域网 IP 访问也一样）。
+ */
+const API_BASE = '/api';
+const DEFAULT_TIMEOUT_MS = 20000;
+const UPLOAD_TIMEOUT_MS = 90000;
+
+export class ApiError extends Error {
+  readonly code: string;
+  readonly status: number;
+  readonly field?: string;
+
+  constructor(
+    message: string,
+    options: { code?: string; status?: number; field?: string } = {},
+  ) {
+    super(message);
+    this.name = 'ApiError';
+    this.code = options.code ?? 'UNKNOWN';
+    this.status = options.status ?? 0;
+    this.field = options.field;
+  }
+}
+
+/** 机器码 → 人话（合同 §0 的错误码 + 前端可能遇到的 HTTP 状态） */
+const CODE_MESSAGES: Record<string, string> = {
+  TEAM_NOT_FOUND:
+    '这个队号不在已导入的队伍名单里。请从列表里选；名单缺队伍时让管理员先导入队伍 CSV。',
+  TEAM_KEY_INVALID: '队号格式不对，必须是 4–5 位数字。',
+  OUT_OF_RANGE: '有数值超出允许范围，服务器拒绝了这条记录。请检查后重试。',
+  TOO_MANY_IMAGES: '图片数量超过上限（最多 5 张）。',
+  PAYLOAD_UNKNOWN_FIELD:
+    '表单题目和服务器配置不一致（可能页面是旧版本）。请刷新页面；仍不行就通知管理员重载配置。',
+  MEDIA_TOO_LARGE: '有图片超过 10MB，请压缩或重拍后再传。',
+  UNSUPPORTED_MIME: '只支持 JPG / PNG / WebP 图片。',
+  NETWORK: '网络连接失败，请确认手机还连着热点，然后重试。',
+  TIMEOUT: '请求超时。现场网络可能很慢，请稍等几秒再试。',
+  NOT_FOUND: '服务器找不到这个功能（可能后端版本较旧），请通知管理员。',
+  SERVER: '服务器出错了。数据可能没保存，请重试；连续失败请找管理员。',
+};
+
+function hasChinese(text: string): boolean {
+  return /[\u4e00-\u9fff]/.test(text);
+}
+
+/** 服务端返回的 detail 可能是英文/数组，绝不原样丢给现场队员 */
+function messageFromBody(body: unknown, status: number): ApiError {
+  if (body && typeof body === 'object') {
+    const maybe = body as Record<string, unknown>;
+    const err = maybe.error;
+    if (err && typeof err === 'object') {
+      const e = err as Record<string, unknown>;
+      const code = typeof e.code === 'string' ? e.code : 'UNKNOWN';
+      const field = typeof e.field === 'string' ? e.field : undefined;
+      const serverMessage =
+        typeof e.message === 'string' && hasChinese(e.message) ? e.message : '';
+      return new ApiError(
+        serverMessage || CODE_MESSAGES[code] || `提交失败（${status}），请稍后重试。`,
+        { code, status, field },
+      );
+    }
+    // FastAPI 默认的 422 形状：{ detail: [...] } —— 不展示英文细节
+    if ('detail' in maybe) {
+      return new ApiError(
+        status === 422 ? '填写内容格式不对，请检查数字和选项后重试。' : `请求失败（${status}），请稍后重试。`,
+        { code: status === 422 ? 'VALIDATION' : 'UNKNOWN', status },
+      );
+    }
+  }
+  if (status === 404) return new ApiError(CODE_MESSAGES.NOT_FOUND, { code: 'NOT_FOUND', status });
+  if (status >= 500) return new ApiError(CODE_MESSAGES.SERVER, { code: 'SERVER', status });
+  return new ApiError(`请求失败（${status}），请稍后重试。`, { code: 'UNKNOWN', status });
+}
+
+interface RequestOptions {
+  method?: string;
+  body?: unknown;
+  formData?: FormData;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const controller = new AbortController();
+  const timeout = window.setTimeout(
+    () => controller.abort(),
+    options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+  );
+  const onOuterAbort = () => controller.abort();
+  options.signal?.addEventListener('abort', onOuterAbort);
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      method: options.method ?? 'GET',
+      headers: options.formData ? undefined : { Accept: 'application/json' },
+      body: options.formData ?? (options.body === undefined ? undefined : JSON.stringify(options.body)),
+      signal: controller.signal,
+      // 同源；不带 credentials，不需要 cookie
+      credentials: 'same-origin',
+    });
+  } catch (error) {
+    if (controller.signal.aborted && !(options.signal?.aborted ?? false)) {
+      throw new ApiError(CODE_MESSAGES.TIMEOUT, { code: 'TIMEOUT' });
+    }
+    if (options.signal?.aborted) {
+      throw new ApiError('请求已取消。', { code: 'ABORTED' });
+    }
+    throw new ApiError(CODE_MESSAGES.NETWORK, { code: 'NETWORK' });
+  } finally {
+    window.clearTimeout(timeout);
+    options.signal?.removeEventListener('abort', onOuterAbort);
+  }
+
+  if (response.status === 204) return undefined as T;
+
+  const contentType = response.headers.get('content-type') ?? '';
+  let body: unknown = null;
+  if (contentType.includes('application/json')) {
+    try {
+      body = await response.json();
+    } catch {
+      body = null;
+    }
+  } else {
+    try {
+      body = await response.text();
+    } catch {
+      body = null;
+    }
+  }
+
+  if (!response.ok) {
+    throw messageFromBody(body, response.status);
+  }
+  return body as T;
+}
+
+function buildQuery(params: Record<string, string | number | undefined>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== '') search.set(key, String(value));
+  }
+  const text = search.toString();
+  return text ? `?${text}` : '';
+}
+
+/* ------------------------------------------------------------------ */
+/* 健康检查 / 配置                                                      */
+/* ------------------------------------------------------------------ */
+
+export function getHealth(): Promise<HealthResponse> {
+  return request<HealthResponse>('/health', { timeoutMs: 5000 });
+}
+
+export function getForms(): Promise<FormsResponse> {
+  return request<FormsResponse>('/config/forms');
+}
+
+/**
+ * /api/members 的形状契约里没有逐字冻结（只有 config/members.json 是纯数组），
+ * 这里兼容 数组 / {items} / {members} / [{name}] 几种合理形状，避免后端一改前端就白屏。
+ */
+export async function getMembers(): Promise<string[]> {
+  const raw = await request<unknown>('/members');
+  return normalizeMembers(raw);
+}
+
+export function normalizeMembers(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return uniqueStrings(raw.map(memberName));
+  }
+  if (raw && typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>;
+    for (const key of ['items', 'members', 'names', 'data']) {
+      if (Array.isArray(obj[key])) {
+        return uniqueStrings((obj[key] as unknown[]).map(memberName));
+      }
+    }
+  }
+  return [];
+}
+
+function memberName(item: unknown): string {
+  if (typeof item === 'string') return item.trim();
+  if (item && typeof item === 'object') {
+    const obj = item as Record<string, unknown>;
+    for (const key of ['name', 'member_name', 'member', 'label', 'submitter']) {
+      const value = obj[key];
+      if (typeof value === 'string' && value.trim()) return value.trim();
+    }
+  }
+  return '';
+}
+
+function uniqueStrings(values: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const value of values) {
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    out.push(value);
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
+/* 队伍 / 赛程                                                          */
+/* ------------------------------------------------------------------ */
+
+export function getTeams(q?: string, limit = 500): Promise<TeamListResponse> {
+  return request<TeamListResponse>(`/teams${buildQuery({ q, limit })}`);
+}
+
+/** 赛程没导入时这里会失败，调用方必须静默降级为手输（D-017 / D-091）。 */
+export async function getMatchLabels(): Promise<string[]> {
+  const raw = await request<unknown>('/matches', { timeoutMs: 8000 });
+  const items = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === 'object' && Array.isArray((raw as Record<string, unknown>).items)
+      ? ((raw as Record<string, unknown>).items as unknown[])
+      : [];
+  const labels = items
+    .map((item) => {
+      if (typeof item === 'string') return item;
+      if (item && typeof item === 'object') {
+        const label = (item as Record<string, unknown>).match_label;
+        return typeof label === 'string' ? label : '';
+      }
+      return '';
+    })
+    .filter(Boolean);
+  return uniqueStrings(labels);
+}
+
+/* ------------------------------------------------------------------ */
+/* 提交 / 图片                                                          */
+/* ------------------------------------------------------------------ */
+
+export function createResponse(body: SubmitPayload): Promise<SubmitResponse> {
+  return request<SubmitResponse>('/responses', { method: 'POST', body });
+}
+
+export function patchResponse(
+  id: number,
+  body: { payload: Record<string, unknown>; edited_by: string },
+): Promise<PatchResponse> {
+  return request<PatchResponse>(`/responses/${id}`, { method: 'PATCH', body });
+}
+
+export function uploadImages(id: number, files: File[]): Promise<ImageUploadResult> {
+  const form = new FormData();
+  // 契约 §5：multipart，字段名固定为 files，可多文件
+  for (const file of files) form.append('files', file, file.name);
+  return request<ImageUploadResult>(`/responses/${id}/images`, {
+    method: 'POST',
+    formData: form,
+    timeoutMs: UPLOAD_TIMEOUT_MS,
+  });
+}
+
+export function getResponses(query: ResponsesQuery, signal?: AbortSignal): Promise<ResponsesList> {
+  return request<ResponsesList>(
+    `/responses${buildQuery({
+      mode: query.mode,
+      team_key: query.team_key,
+      form_type: query.form_type,
+      match_label: query.match_label,
+      limit: query.limit,
+      offset: query.offset,
+    })}`,
+    { signal, timeoutMs: 12000 },
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 报告                                                                */
+/* ------------------------------------------------------------------ */
+
+export function getReportOverview(signal?: AbortSignal): Promise<ReportOverview> {
+  return request<ReportOverview>('/report/overview', { signal, timeoutMs: 15000 });
+}
+
+/** CSV 直接由浏览器下载，不经过 fetch（避免大响应进内存） */
+export const CSV_EXPORT_URL = `${API_BASE}/export/responses.csv`;

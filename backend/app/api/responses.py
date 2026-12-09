@@ -379,7 +379,7 @@ def patch_response(
     conn: sqlite3.Connection = Depends(get_db),
 ) -> dict[str, Any]:
     ctx = get_ctx(request)
-    row = get_response_or_404(conn, response_id)
+    row = get_response_or_404(conn, response_id)  # 存在性检查 + 拿 form_type 做校验
     form_type = row["form_type"]
     clean, flags = validate_payload(ctx.config, form_type, body.payload, partial=True)
     if not clean:
@@ -390,21 +390,26 @@ def patch_response(
             "payload",
         )
     edited_by = (body.edited_by or "").strip() or row["submitter"]
-    old = payload_of(row)
-    merged, changed = shallow_merge(old, clean)
     now = utc_now()
-    reason = _merge_flag_reason(row["flag_reason"], flags)
+
     with transaction(conn):
+        # t11：合并基准必须是拿到写锁后重读的 payload。事务外读的旧快照会让并发 PATCH
+        # 互相覆盖（甲改 A、乙改 B，乙用旧快照回写只剩 B），edit_log 还会记假账。
+        current = get_response_or_404(conn, response_id)
+        old = payload_of(current)
+        merged, changed = shallow_merge(old, clean)
+        reason = _merge_flag_reason(current["flag_reason"], flags)
         _record_edits(conn, response_id, edited_by, now, old, merged, changed)
         conn.execute(
             "UPDATE raw_response SET payload = ?, flag_reason = ?, flagged = ?, updated_at = ? WHERE id = ?",
             (json.dumps(merged, ensure_ascii=False, sort_keys=True), reason, 1 if reason else 0, now, response_id),
         )
+
     _log_payload(
         "response_patch",
         id=response_id,
         form_type=form_type,
-        team_key=row["team_key"],
+        team_key=current["team_key"],
         edited_by=edited_by,
         updated=changed,
         payload=merged,
@@ -431,31 +436,34 @@ def refill_response(
     - ``on_field`` / ``direct`` → ``mode=new``：新开一条流水，同提交者旧行作废。
     """
     ctx = get_ctx(request)
-    row = get_response_or_404(conn, response_id)
+    row = get_response_or_404(conn, response_id)  # 存在性检查 + 拿 form_type 分流
     form_type = row["form_type"]
-    submitter = ((body.submitter if body else None) or row["submitter"]).strip() or row["submitter"]
-    old = payload_of(row)
     override = (body.payload if body else None) or {}
-    flags: list[str] = []
-    merged = old
-    changed: list[str] = []
-    if override:
-        clean, flags = validate_payload(ctx.config, form_type, override, partial=True)
-        merged, changed = shallow_merge(old, clean)
     now = utc_now()
 
     if form_type == "off_field":
         with transaction(conn):
+            # t11：锁内重读，合并基准必须是拿到写锁后的最新 payload（与 PATCH 同因）
+            current = get_response_or_404(conn, response_id)
+            submitter = ((body.submitter if body else None) or current["submitter"]).strip() or current["submitter"]
+            old = payload_of(current)
+            flags: list[str] = []
+            merged = old
+            changed: list[str] = []
+            if override:
+                clean, flags = validate_payload(ctx.config, form_type, override, partial=True)
+                merged, changed = shallow_merge(old, clean)
             _record_edits(conn, response_id, submitter, now, old, merged, changed)
             conn.execute(
                 "UPDATE raw_response SET payload = ?, updated_at = ? WHERE id = ?",
                 (json.dumps(merged, ensure_ascii=False, sort_keys=True), now, response_id),
             )
+
         _log_payload(
             "response_refill_edit",
             id=response_id,
             form_type=form_type,
-            team_key=row["team_key"],
+            team_key=current["team_key"],
             submitter=submitter,
             changed=changed,
         )
@@ -469,6 +477,15 @@ def refill_response(
         }
 
     with transaction(conn):
+        # t11：新流水同样在锁内重读来源行，避免拿到旧 payload / 旧场次快照
+        current = get_response_or_404(conn, response_id)
+        submitter = ((body.submitter if body else None) or current["submitter"]).strip() or current["submitter"]
+        old = payload_of(current)
+        flags = []
+        merged = old
+        if override:
+            clean, flags = validate_payload(ctx.config, form_type, override, partial=True)
+            merged, _changed = shallow_merge(old, clean)
         cursor = conn.execute(
             """
             INSERT INTO raw_response
@@ -478,8 +495,8 @@ def refill_response(
             """,
             (
                 form_type,
-                row["team_key"],
-                row["match_label"],
+                current["team_key"],
+                current["match_label"],
                 submitter,
                 json.dumps(merged, ensure_ascii=False, sort_keys=True),
                 1 if flags else 0,
@@ -493,9 +510,9 @@ def refill_response(
         new_id = int(cursor.lastrowid)
         superseded = supersede_responses(
             conn,
-            team_key=row["team_key"],
+            team_key=current["team_key"],
             form_type=form_type,
-            match_label=row["match_label"],
+            match_label=current["match_label"],
             submitter=submitter,
             keep_id=new_id,
         )
@@ -504,8 +521,8 @@ def refill_response(
         id=new_id,
         from_id=response_id,
         form_type=form_type,
-        team_key=row["team_key"],
-        match_label=row["match_label"],
+        team_key=current["team_key"],
+        match_label=current["match_label"],
         submitter=submitter,
         superseded_ids=superseded,
         payload=merged,

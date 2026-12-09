@@ -53,6 +53,16 @@ build/
 logs/
 *.log
 
+# frontend/dist 例外：**故意入库**。
+# 理由：比赛日现场没有 node 环境，后端直接托管这份产物，克隆下来 `deploy\start.bat` 就能用。
+# 改前端源码后必须 `npm run build` 并提交新的 dist，否则线上跑的是旧代码。
+!frontend/dist/
+!frontend/dist/**
+
+# ---- 临时草稿 ----
+scripts/_*.md
+scripts/_*.txt
+
 # ---- 编辑器 / 系统 ----
 .vscode/
 .idea/

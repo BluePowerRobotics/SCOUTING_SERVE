@@ -439,6 +439,13 @@ select.text-input {
   margin: 0;
 }
 
+.draft-source {
+  margin-top: 6px !important;
+  font-size: 15px;
+  font-weight: 600;
+  color: #6b4a00;
+}
+
 .draft-banner-actions {
   display: flex;
   flex-wrap: wrap;

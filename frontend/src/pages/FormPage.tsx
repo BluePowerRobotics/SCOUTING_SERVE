@@ -37,6 +37,7 @@ import {
   visibleFields,
 } from '../lib/fields';
 import {
+  applyDraft,
   clearDraft,
   formatDraftTime,
   loadDraft,
@@ -154,6 +155,8 @@ export function FormPage({ formType }: FormPageProps) {
   const [dirty, setDirty] = useState(false);
   const [draftNotice, setDraftNotice] = useState<LoadedDraft | null>(null);
   const draftRestoredRef = useRef('');
+  // 用户真实碰过的题（含清空动作）：只用于判断「清空」意图，不能拿服务器回填值来猜
+  const touchedRef = useRef<Set<string>>(new Set());
   const [matchLabels, setMatchLabels] = useState<string[]>([]);
 
   const [teams, setTeams] = useState<Team[]>([]);
@@ -257,13 +260,19 @@ export function FormPage({ formType }: FormPageProps) {
         const item = pickLatest(items);
         const payload = item?.payload;
         if (item && payload && typeof payload === 'object') {
-          // 本地未提交草稿比服务器旧档案更新：优先用它，但仍沿用旧记录的 id（提交走 PATCH）
+          // 本地未提交草稿是「叠加」在服务器旧档案上的：服务器字段全保留，
+          // 草稿只覆盖自己真实存在的 key；这样编辑态提交不会把队友填的字段 null 掉。
+          const fromServer = payloadToValues(fields, payload);
           const localDraft = loadDraft(formType, teamKey, member, fields);
-          setValues(localDraft ? localDraft.values : payloadToValues(fields, payload));
+          setValues(localDraft ? applyDraft(fromServer, localDraft) : fromServer);
           setEditingId(typeof item.id === 'number' ? item.id : null);
           if (localDraft) {
+            // 草稿里的 cleared 是用户上一轮真实清空过的题，恢复后继续保留这个意图。
+            touchedRef.current = new Set(localDraft.cleared);
             setPrefillInfo(null);
           } else {
+            // 服务器回填值不是用户碰过的题，不能据此记 cleared。
+            touchedRef.current.clear();
             setPrefillInfo({
               submitter: String(item.submitter ?? item.submitter_name ?? '队友'),
               at: String(item.updated_at ?? item.created_at ?? ''),
@@ -301,6 +310,7 @@ export function FormPage({ formType }: FormPageProps) {
     setDraftNotice(null);
     setDirty(false);
     draftRestoredRef.current = '';
+    touchedRef.current = new Set();
   }, [formType]);
 
   /* ---------------- 本地草稿：恢复 ---------------- */
@@ -318,7 +328,10 @@ export function FormPage({ formType }: FormPageProps) {
       setDraftNotice(null);
       return;
     }
-    setValues(draft.values);
+    // 同样只叠加，不整体覆盖：面板可能已经载入了服务器档案。
+    setValues((current) => applyDraft(current, draft));
+    // 草稿里 cleared 的题是用户真实清空过的，后续保存要继续带上。
+    touchedRef.current = new Set(draft.cleared);
     setDirty(false);
     setFormError('');
     if (draft.matchLabel) setMatchLabel(draft.matchLabel);
@@ -329,7 +342,15 @@ export function FormPage({ formType }: FormPageProps) {
   useEffect(() => {
     if (!formDef || fields.length === 0 || !draftKey || success || !dirty) return;
     const timer = window.setTimeout(() => {
-      const saved = saveDraft(formType, teamKey, member, fields, values, matchLabel);
+      const saved = saveDraft(
+        formType,
+        teamKey,
+        member,
+        fields,
+        values,
+        matchLabel,
+        touchedRef.current,
+      );
       if (saved) setDirty(false);
     }, 800);
     return () => window.clearTimeout(timer);
@@ -350,6 +371,8 @@ export function FormPage({ formType }: FormPageProps) {
   }, []);
 
   const setValue = useCallback((key: string, value: FormValues[string]) => {
+    // 只要控件回调发生，无论最终值是否为空，都算「用户碰过」。
+    touchedRef.current.add(key);
     setValues((previous) => {
       const next = { ...previous };
       if (value === undefined) delete next[key];
@@ -439,7 +462,7 @@ export function FormPage({ formType }: FormPageProps) {
   const handleTeamChange = (next: string) => {
     // 切队前先把当前队的未保存改动落盘，避免 800ms 内切走丢数据
     if (dirty && draftKey) {
-      saveDraft(formType, teamKey, member, fields, values, matchLabel);
+      saveDraft(formType, teamKey, member, fields, values, matchLabel, touchedRef.current);
     }
     // 从一个已选队切到另一队：清掉上一队的内容，避免把 A 队答案存进 B 队草稿。
     // 第一次选队（此前还没队号）则保留用户在选队前已经填的内容。
@@ -452,6 +475,7 @@ export function FormPage({ formType }: FormPageProps) {
       setEditingId(null);
       setPrefillInfo(null);
       setPrefillState('idle');
+      touchedRef.current = new Set();
     }
     setTeamKey(next);
     // 选队前已经填的内容现在才拿到 draft key，必须重新标脏让防抖保存落盘。
@@ -464,6 +488,7 @@ export function FormPage({ formType }: FormPageProps) {
   const discardDraft = () => {
     if (draftNotice) clearDraft(formType, teamKey, member);
     setValues({});
+    touchedRef.current = new Set();
     setDirty(false);
     setDraftNotice(null);
     setFormError('');
@@ -475,6 +500,7 @@ export function FormPage({ formType }: FormPageProps) {
     setValues({});
     setImages({});
     setMatchLabel('');
+    touchedRef.current = new Set();
     setDirty(false);
     setDraftNotice(null);
     setFormError('');
@@ -551,6 +577,7 @@ export function FormPage({ formType }: FormPageProps) {
       if (formType === 'on_field' && matchLabel.trim()) saveLastMatchLabel(matchLabel.trim());
       // 提交成功立即清草稿；失败路径不走到这里，草稿原样保留
       if (draftKey) clearDraft(formType, teamKey, member);
+      touchedRef.current = new Set();
       setDirty(false);
       setDraftNotice(null);
       setSuccess({
@@ -575,6 +602,7 @@ export function FormPage({ formType }: FormPageProps) {
     setImages({});
     setTeamKey('');
     saveLastTeam(formType, member, '');
+    touchedRef.current = new Set();
     setDirty(false);
     setDraftNotice(null);
     draftRestoredRef.current = '';
@@ -737,8 +765,13 @@ export function FormPage({ formType }: FormPageProps) {
         <div className="banner banner-draft" role="status" data-testid="draft-banner">
           <p>
             上次填写未提交，已恢复 {draftNotice.count} 项（保存于{' '}
-            {formatDraftTime(draftNotice.savedAt)}）
+            {formatDraftTime(draftNotice.savedAt)}
+            {draftNotice.cleared.length > 0
+              ? `；另有 ${draftNotice.cleared.length} 项清空未提交`
+              : ''}
+            ）
           </p>
+          <p className="draft-source">这是本机未提交的草稿，不是服务器档案。</p>
           <div className="draft-banner-actions">
             <button
               type="button"

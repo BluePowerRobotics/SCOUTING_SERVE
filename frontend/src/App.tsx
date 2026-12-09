@@ -4,7 +4,8 @@ import { OfflineBanner } from './components/OfflineBanner';
 import { AdminPage } from './pages/AdminPage';
 import { FormPage, type FormType } from './pages/FormPage';
 import { HomePage } from './pages/HomePage';
-import { NotFoundPage, PlaceholderPage } from './pages/NotFoundPage';
+import { MemoPage } from './pages/MemoPage';
+import { NotFoundPage } from './pages/NotFoundPage';
 import { ReportPage } from './pages/ReportPage';
 import { TacticPage } from './pages/TacticPage';
 import { TeamsPage } from './pages/TeamsPage';
@@ -27,15 +28,7 @@ export function App() {
             <Route path="/report" element={<ReportPage />} />
             <Route path="/tactic" element={<TacticPage />} />
             <Route path="/teams" element={<TeamsPage />} />
-            <Route
-              path="/memo"
-              element={
-                <PlaceholderPage
-                  title="队伍备忘录"
-                  note="备忘录（现场战术笔记）本期测试版还没有做。"
-                />
-              }
-            />
+            <Route path="/memo" element={<MemoPage />} />
             <Route path="/admin" element={<AdminPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Routes>

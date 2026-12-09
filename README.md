@@ -80,7 +80,7 @@ python -m uvicorn app.main:app --app-dir backend --port 8000
 
 | 验证层 | 脚本 | 规模 | 最近结果 |
 |---|---|---|---|
-| 后端单元/接口 | `pytest backend/tests` | 125 项 | 全通过 |
+| 后端单元/接口 | `pytest backend/tests` | 131 项 | 全通过 |
 | 端到端数据流 | `scripts/e2e_smoke.py` | 64 项检查 | PASS 64/64 |
 | 20 人并发压测 | `scripts/load_probe.py` | 14 项检查 | PASS 14/14 |
 | 真浏览器联调 | `scripts/browser_e2e.py` | 24 项检查 | PASS 24/24 |
@@ -109,7 +109,7 @@ python -m uvicorn app.main:app --app-dir backend --port 8000
 - 正式题库（现在是测试题，赛季细则出全后再定）
 - 公网固定域名（用户自备）
 - 离线可填（PWA）—— 已裁决**不做**，信号差就刷新重试
-- `/memo` 备忘录页面还是占位（后端 `GET/POST/DELETE /api/memos` 已就绪，见 `docs/03` §7）
+- 隧道配置 `deploy/cloudflared/config.yml` 需要用户填隧道 ID（仓库只放 `config.example.yml`）
 
 ## 文档
 

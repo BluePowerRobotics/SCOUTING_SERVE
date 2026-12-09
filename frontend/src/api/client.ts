@@ -4,6 +4,8 @@ import type {
   HealthResponse,
   ImageUploadResult,
   MatchImportResult,
+  MemoItem,
+  MemoList,
   PatchResponse,
   ReloadConfigResult,
   ReportOverview,
@@ -365,6 +367,30 @@ export function getTacticReport(signal?: AbortSignal): Promise<TacticReport> {
 
 /** CSV 直接由浏览器下载，不经过 fetch（避免大响应进内存） */
 export const CSV_EXPORT_URL = `${API_BASE}/export/responses.csv`;
+
+/* ------------------------------------------------------------------ */
+/* 备忘录（docs/03 §7；只增删不改，无权限）                              */
+/* ------------------------------------------------------------------ */
+
+/** 不传 teamKey = 全部（全局 + 各队）；传 = 该队 + 全局。 */
+export function getMemos(teamKey?: string, signal?: AbortSignal): Promise<MemoList> {
+  return request<MemoList>(`/memos${buildQuery({ team_key: teamKey })}`, {
+    signal,
+    timeoutMs: 12000,
+  });
+}
+
+export function createMemo(body: {
+  team_key?: string | null;
+  body: string;
+  created_by: string;
+}): Promise<MemoItem> {
+  return request<MemoItem>('/memos', { method: 'POST', body });
+}
+
+export function deleteMemo(id: number): Promise<{ ok: boolean; id: number }> {
+  return request<{ ok: boolean; id: number }>(`/memos/${id}`, { method: 'DELETE' });
+}
 
 /* ------------------------------------------------------------------ */
 /* 后台维护                                                            */

@@ -19,7 +19,10 @@ interface PlaceholderPageProps {
   note: string;
 }
 
-/** 契约 §8 里有、但本期测试版未实现的后台页：显式标注 TODO(未实现)，避免静默 404。 */
+/**
+ * 契约 §8 里有、但本期测试版未实现的后台页：显式标注 TODO(未实现)，避免静默 404。
+ * 目前没有调用方（/memo 已落地），保留给后续新增未实现页时直接用。
+ */
 export function PlaceholderPage({ title, note }: PlaceholderPageProps) {
   return (
     <PageShell title={title}>

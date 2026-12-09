@@ -283,6 +283,23 @@ export interface ResponsesList {
   [key: string]: unknown;
 }
 
+/* ------------------------------------------------------------------ */
+/* 备忘录（docs/03 §7）                                                 */
+/* ------------------------------------------------------------------ */
+
+export interface MemoItem {
+  id: number;
+  team_key: string | null;
+  body: string;
+  created_by: string;
+  created_at: string;
+}
+
+export interface MemoList {
+  items: MemoItem[];
+  count: number;
+}
+
 export interface HealthResponse {
   status?: string;
   db?: string;

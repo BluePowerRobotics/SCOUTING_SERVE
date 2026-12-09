@@ -1,0 +1,182 @@
+"""建表与能力自检（docs/04-数据库设计.md §3，D-078）。
+
+表结构已冻结：字段名/约束/索引必须与 docs/04 一致，改动要走决策日志。
+``SCHEMA_VER`` 写进 ``PRAGMA user_version``，未来迁移从这里接手。
+"""
+
+from __future__ import annotations
+
+import sqlite3
+import tempfile
+from pathlib import Path
+from typing import Any
+
+SCHEMA_VER = 1
+
+DDL: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS app_config (
+        id            INTEGER PRIMARY KEY CHECK (id = 1),
+        season        TEXT    NOT NULL DEFAULT '2026-2027',
+        game_name     TEXT    NOT NULL DEFAULT 'BIOBUZZ',
+        schema_ver    INTEGER NOT NULL DEFAULT 1,
+        config_ver    TEXT    NOT NULL DEFAULT '0.0.0',
+        my_team_keys  TEXT    NOT NULL DEFAULT '[]' CHECK (json_valid(my_team_keys)),
+        created_at    TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS team (
+        team_key      TEXT PRIMARY KEY CHECK (
+                          length(team_key) BETWEEN 4 AND 5
+                          AND team_key GLOB '[0-9][0-9][0-9][0-9]*'
+                          AND team_key NOT GLOB '*[^0-9]*'
+                      ),
+        team_name     TEXT NOT NULL,
+        city          TEXT,
+        organization  TEXT,
+        is_ally       INTEGER NOT NULL DEFAULT 0 CHECK (is_ally IN (0,1)),
+        is_rival      INTEGER NOT NULL DEFAULT 0 CHECK (is_rival IN (0,1)),
+        note          TEXT,
+        created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+        updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS event_match (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        match_label   TEXT NOT NULL UNIQUE,
+        match_no      INTEGER,
+        scheduled_at  TEXT,
+        red_1         TEXT REFERENCES team(team_key),
+        red_2         TEXT REFERENCES team(team_key),
+        blue_1        TEXT REFERENCES team(team_key),
+        blue_2        TEXT REFERENCES team(team_key),
+        status        TEXT NOT NULL DEFAULT 'scheduled'
+                      CHECK (status IN ('scheduled','done','cancelled')),
+        imported_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_match_time ON event_match(scheduled_at)",
+    """
+    CREATE TABLE IF NOT EXISTS raw_response (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        form_type     TEXT NOT NULL CHECK (form_type IN ('on_field','off_field','direct')),
+        team_key      TEXT NOT NULL REFERENCES team(team_key),
+        match_label   TEXT,
+        submitter     TEXT NOT NULL,
+        payload       TEXT NOT NULL CHECK (json_valid(payload)),
+        is_superseded INTEGER NOT NULL DEFAULT 0 CHECK (is_superseded IN (0,1)),
+        pending_media INTEGER NOT NULL DEFAULT 0 CHECK (pending_media IN (0,1)),
+        flagged       INTEGER NOT NULL DEFAULT 0 CHECK (flagged IN (0,1)),
+        flag_reason   TEXT,
+        client_ip     TEXT,
+        user_agent    TEXT,
+        created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+        updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+        CHECK (form_type <> 'on_field' OR (match_label IS NOT NULL AND length(trim(match_label)) > 0))
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_resp_team ON raw_response(team_key)",
+    "CREATE INDEX IF NOT EXISTS idx_resp_match ON raw_response(match_label)",
+    "CREATE INDEX IF NOT EXISTS idx_resp_form ON raw_response(form_type, is_superseded)",
+    "CREATE INDEX IF NOT EXISTS idx_resp_submitter ON raw_response(team_key, form_type, submitter, is_superseded)",
+    """
+    CREATE TABLE IF NOT EXISTS attachment (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        response_id    INTEGER NOT NULL REFERENCES raw_response(id) ON DELETE CASCADE,
+        rel_path       TEXT NOT NULL UNIQUE,
+        thumb_rel_path TEXT,
+        width          INTEGER,
+        height         INTEGER,
+        bytes          INTEGER,
+        mime           TEXT NOT NULL CHECK (mime IN ('image/jpeg','image/png','image/webp')),
+        sha256         TEXT,
+        sort_order     INTEGER NOT NULL DEFAULT 0,
+        created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_att_response ON attachment(response_id)",
+    """
+    CREATE TABLE IF NOT EXISTS edit_log (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        response_id   INTEGER NOT NULL REFERENCES raw_response(id) ON DELETE CASCADE,
+        edited_by     TEXT NOT NULL,
+        edited_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+        field_key     TEXT NOT NULL,
+        old_value     TEXT,
+        new_value     TEXT
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_edit_response ON edit_log(response_id)",
+    """
+    CREATE TABLE IF NOT EXISTS memo (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        team_key      TEXT REFERENCES team(team_key) ON DELETE CASCADE,
+        body          TEXT NOT NULL,
+        created_by    TEXT,
+        created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+    )
+    """,
+)
+
+
+def init_db(conn: sqlite3.Connection, config_ver: str) -> dict[str, Any]:
+    """建表 + 种子配置 + 能力自检。返回能力字典（供 /api/health）。"""
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 5000")
+
+    for statement in DDL:
+        conn.execute(statement)
+
+    version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+    if version == 0:
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VER}")
+    elif version > SCHEMA_VER:  # pragma: no cover - 降级部署的防线
+        raise RuntimeError(
+            f"数据库 schema_ver={version} 比后端支持的 {SCHEMA_VER} 新，请更新代码或恢复旧备份"
+        )
+
+    # E-01：我方队号 19725；这里只做「首次插入」，不覆盖人工改过的值
+    conn.execute(
+        """
+        INSERT OR IGNORE INTO app_config (id, season, game_name, schema_ver, config_ver, my_team_keys)
+        VALUES (1, '2026-2027', 'BIOBUZZ', ?, ?, '["19725"]')
+        """,
+        (SCHEMA_VER, config_ver),
+    )
+    conn.execute("UPDATE app_config SET config_ver = ?, schema_ver = ? WHERE id = 1", (config_ver, SCHEMA_VER))
+    return capabilities(conn)
+
+
+def capabilities(conn: sqlite3.Connection) -> dict[str, Any]:
+    """D-078：SQLite 能力自检，任何一项不合格都拒绝启动（现场不能带病上场）。"""
+    version = sqlite3.sqlite_version
+    json1 = bool(conn.execute("SELECT json_valid('{}')").fetchone()[0])
+    journal = str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower()
+    wal = journal == "wal"
+    vacuum_into = _probe_vacuum_into(conn)
+    return {
+        "sqlite_version": version,
+        "json1": json1,
+        "wal": wal,
+        "journal_mode": journal,
+        "vacuum_into": vacuum_into,
+    }
+
+
+def _probe_vacuum_into(conn: sqlite3.Connection) -> bool:
+    """真的执行一次 ``VACUUM INTO``，别只看文档写的版本号。"""
+    with tempfile.TemporaryDirectory(prefix="scouting-vacuum-probe-") as tmp:
+        target = Path(tmp) / "probe.db"
+        try:
+            conn.execute(f"VACUUM INTO '{target.as_posix()}'")
+        except sqlite3.Error:
+            return False
+        return target.exists() and target.stat().st_size > 0
+
+
+def read_app_config(conn: sqlite3.Connection) -> dict[str, Any]:
+    row = conn.execute("SELECT * FROM app_config WHERE id = 1").fetchone()
+    return dict(row) if row else {}

@@ -1,0 +1,91 @@
+"""契约 §7：重载配置、备份。"""
+
+from __future__ import annotations
+
+import shutil
+import sqlite3
+
+from conftest import CONFIG_DIR
+
+
+def test_reload_config_ok(api, client):
+    resp = client.post("/api/admin/reload-config")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is True
+    assert body["config_ver"] == "0.1.0"
+    assert body["forms_count"] == 3
+    assert set(body["form_types"]) == {"on_field", "off_field", "direct"}
+    assert body["members_count"] == 8
+    assert body["reloaded_at"]
+
+
+def test_reload_rejects_broken_config_and_keeps_old(tmp_path, monkeypatch):
+    cfg = tmp_path / "config"
+    cfg.mkdir()
+    shutil.copy(CONFIG_DIR / "forms.json", cfg / "forms.json")
+    shutil.copy(CONFIG_DIR / "members.json", cfg / "members.json")
+    monkeypatch.setenv("SCOUTING_DATA_ROOT", str(tmp_path / "runtime"))
+    monkeypatch.setenv("SCOUTING_CONFIG_DIR", str(cfg))
+
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    with TestClient(app) as client:
+        assert client.get("/api/config/forms").json()["config_ver"] == "0.1.0"
+
+        (cfg / "forms.json").write_text("{ 这不是 JSON", encoding="utf-8")
+        broken = client.post("/api/admin/reload-config")
+        assert broken.status_code == 400, broken.text
+        body = broken.json()
+        assert body["error"]["code"] == "CONFIG_INVALID"
+        assert body["errors"], "必须逐条告诉用户哪里错了"
+        # 旧配置继续服务，前端拿到的还是上一版
+        assert client.get("/api/config/forms").json()["config_ver"] == "0.1.0"
+
+        shutil.copy(CONFIG_DIR / "forms.json", cfg / "forms.json")
+        fixed = client.post("/api/admin/reload-config")
+        assert fixed.status_code == 200
+
+
+def test_backup_creates_verified_snapshot(api, client):
+    api.seed_two_teams()
+    api.on_field("20001", "Q-1", {"teleop_score": 150})
+    api.off_field("20001", {"launcher_type": "flywheel"})
+
+    resp = client.post("/api/admin/backup")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is True
+    assert body["verified"] is True
+    assert body["response_count"] == 2
+    assert body["db_bytes"] > 0
+
+    from pathlib import Path
+
+    backup_dir = Path(body["backup_dir"])
+    assert backup_dir.is_dir()
+    snapshot = Path(body["db_path"])
+    assert snapshot.exists() and snapshot.name == "scouting.db"
+    assert Path(body["uploads_tar"]).exists()
+    assert (backup_dir / "manifest.json").exists()
+
+    # 快照必须能独立打开并查到同样的数据
+    conn = sqlite3.connect(snapshot)
+    try:
+        assert conn.execute("SELECT count(*) FROM raw_response").fetchone()[0] == 2
+        assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    finally:
+        conn.close()
+
+
+def test_backup_twice_makes_distinct_dirs(api, client):
+    api.seed_two_teams()
+    first = client.post("/api/admin/backup").json()
+    second = client.post("/api/admin/backup").json()
+    assert first["backup_dir"] != second["backup_dir"]
+    from pathlib import Path
+
+    for item in (first, second):
+        assert Path(item["db_path"]).exists()

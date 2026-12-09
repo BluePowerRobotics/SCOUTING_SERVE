@@ -1,0 +1,520 @@
+"""答卷接口（契约 §4）：提交、查询、PATCH 改答案、refill。
+
+三条最容易写错的规则（D-074 / D-084 / D-009）：
+
+1. ``off_field`` 走「档案语义」：同一队伍只有一份有效档案，再次提交是**编辑同一行**，
+   改动逐字段写 edit_log；``on_field`` / ``direct`` 走「流水语义」：每次新行，
+   同（队伍, 表单, 场次, 提交者）的旧行置 ``is_superseded=1``。
+2. PATCH 是**浅合并**：显式 ``null`` 删除该 key；不改 ``is_superseded``。
+3. 未观察 = key 不存在 / null，**绝不写 0 / "" / false**。
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from typing import Any
+
+from fastapi import APIRouter, Depends, Query, Request
+
+from ..core.config_store import FORM_TYPES
+from ..core.errors import ApiError
+from ..core.logging_setup import log_event
+from ..core.timeutil import to_local_iso, utc_now
+from ..core.validation import shallow_merge, validate_payload
+from ..db.connection import transaction
+from ..db.repo import (
+    field_conflicts,
+    latest_edit_by,
+    payload_of,
+    supersede_responses,
+)
+from ..db.rows import response_dict
+from .deps import check_team_key_format, get_ctx, get_db, page_bounds, require_team
+from .schemas import RefillRequest, ResponseCreate, ResponsePatch
+
+router = APIRouter(prefix="/api", tags=["responses"])
+
+READ_MODES = {"current_profile", "latest_per_submitter", "all_records"}
+
+
+# ---------------------------------------------------------------------- 公共小工具
+def _json_or_none(value: Any) -> str | None:
+    return None if value is None else json.dumps(value, ensure_ascii=False, sort_keys=True)
+
+
+def _merge_flag_reason(old_reason: str | None, new_flags: list[str]) -> str | None:
+    parts: list[str] = []
+    if old_reason:
+        parts.append(old_reason)
+    for flag in new_flags:
+        if flag not in parts:
+            parts.append(flag)
+    return "; ".join(parts) if parts else None
+
+
+def _record_edits(
+    conn: sqlite3.Connection,
+    response_id: int,
+    edited_by: str,
+    edited_at: str,
+    old: dict[str, Any],
+    merged: dict[str, Any],
+    changed: list[str],
+) -> None:
+    for key in changed:
+        conn.execute(
+            """
+            INSERT INTO edit_log (response_id, edited_by, edited_at, field_key, old_value, new_value)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (response_id, edited_by, edited_at, key, _json_or_none(old.get(key)), _json_or_none(merged.get(key))),
+        )
+
+
+def get_response_or_404(conn: sqlite3.Connection, response_id: int) -> sqlite3.Row:
+    row = conn.execute("SELECT * FROM raw_response WHERE id = ?", (response_id,)).fetchone()
+    if row is None:
+        raise ApiError(404, "RESPONSE_NOT_FOUND", f"答卷 {response_id} 不存在", "id")
+    return row
+
+
+def _log_payload(event: str, **fields: Any) -> None:
+    """E-30 用户裁决：payload 正文要进日志（现场回捞靠它）。"""
+    log_event(event, **fields)
+
+
+def _client_meta(request: Request) -> tuple[str | None, str | None]:
+    ip = request.client.host if request.client else None
+    return ip, request.headers.get("user-agent")
+
+
+# ---------------------------------------------------------------------- POST /responses
+@router.post("/responses", status_code=201)
+def create_response(
+    body: ResponseCreate,
+    request: Request,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict[str, Any]:
+    ctx = get_ctx(request)
+    form_type = (body.form_type or "").strip()
+    if form_type not in FORM_TYPES:
+        raise ApiError(
+            400, "FORM_TYPE_INVALID", f"form_type 只能是 {' / '.join(FORM_TYPES)}（收到 {form_type!r}）", "form_type"
+        )
+    team_key = require_team(conn, body.team_key)["team_key"]
+    submitter = (body.submitter or "").strip()
+    if not submitter:
+        raise ApiError(400, "VALIDATION_ERROR", "submitter（提交人）不能为空", "submitter")
+    match_label = (body.match_label or "").strip() or None
+    if form_type == "on_field" and not match_label:
+        raise ApiError(400, "VALIDATION_ERROR", "现场记录必须先选场次（match_label）", "match_label")
+
+    clean, flags = validate_payload(ctx.config, form_type, body.payload)
+    if form_type == "on_field" and not clean:
+        raise ApiError(
+            400,
+            "VALIDATION_ERROR",
+            "现场记录不能提交空 payload：至少勾选/填写一个字段（未观察的字段请不要出现在 payload 里）",
+            "payload",
+        )
+
+    pending_media = 1 if (body.expect_images or body.pending_media) else 0
+    client_ip, user_agent = _client_meta(request)
+    now = utc_now()
+
+    with transaction(conn):
+        if form_type == "off_field":
+            existing = conn.execute(
+                """
+                SELECT * FROM raw_response
+                WHERE team_key = ? AND form_type = 'off_field' AND is_superseded = 0
+                ORDER BY created_at DESC, id DESC LIMIT 1
+                """,
+                (team_key,),
+            ).fetchone()
+            if existing is not None:
+                old = payload_of(existing)
+                merged, changed = shallow_merge(old, clean)
+                _record_edits(conn, existing["id"], submitter, now, old, merged, changed)
+                conn.execute(
+                    """
+                    UPDATE raw_response
+                    SET payload = ?, flag_reason = ?, flagged = ?, pending_media = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        json.dumps(merged, ensure_ascii=False, sort_keys=True),
+                        _merge_flag_reason(existing["flag_reason"], flags),
+                        1 if _merge_flag_reason(existing["flag_reason"], flags) else 0,
+                        max(int(existing["pending_media"]), pending_media),
+                        now,
+                        existing["id"],
+                    ),
+                )
+                _log_payload(
+                    "response_edit_profile",
+                    id=existing["id"],
+                    form_type=form_type,
+                    team_key=team_key,
+                    submitter=submitter,
+                    changed=changed,
+                    payload=merged,
+                )
+                return {
+                    "id": existing["id"],
+                    "mode": "edit",
+                    "created_at": to_local_iso(existing["created_at"]),
+                    "updated_at": to_local_iso(now),
+                    "saved": True,
+                    "pending_media": bool(max(int(existing["pending_media"]), pending_media)),
+                    "superseded_ids": [],
+                    "updated_fields": changed,
+                }
+
+        cursor = conn.execute(
+            """
+            INSERT INTO raw_response
+                (form_type, team_key, match_label, submitter, payload, pending_media,
+                 flagged, flag_reason, client_ip, user_agent, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                form_type,
+                team_key,
+                match_label,
+                submitter,
+                json.dumps(clean, ensure_ascii=False, sort_keys=True),
+                pending_media,
+                1 if flags else 0,
+                _merge_flag_reason(None, flags),
+                client_ip,
+                user_agent,
+                now,
+                now,
+            ),
+        )
+        new_id = int(cursor.lastrowid)
+        superseded: list[int] = []
+        if form_type in ("on_field", "direct"):
+            superseded = supersede_responses(
+                conn,
+                team_key=team_key,
+                form_type=form_type,
+                match_label=match_label,
+                submitter=submitter,
+                keep_id=new_id,
+            )
+
+    _log_payload(
+        "response_create",
+        id=new_id,
+        form_type=form_type,
+        team_key=team_key,
+        match_label=match_label,
+        submitter=submitter,
+        flagged=bool(flags),
+        flag_reason=_merge_flag_reason(None, flags),
+        superseded_ids=superseded,
+        payload=clean,
+    )
+    return {
+        "id": new_id,
+        "mode": "new",
+        "created_at": to_local_iso(now),
+        "updated_at": to_local_iso(now),
+        "saved": True,
+        "pending_media": bool(pending_media),
+        "superseded_ids": superseded,
+        "updated_fields": sorted(clean),
+    }
+
+
+# ---------------------------------------------------------------------- GET /responses
+def _filters(
+    team_key: str | None, form_type: str | None, match_label: str | None
+) -> tuple[list[str], list[Any]]:
+    clauses: list[str] = []
+    params: list[Any] = []
+    if team_key:
+        clauses.append("team_key = ?")
+        params.append(check_team_key_format(team_key))
+    if form_type:
+        if form_type not in FORM_TYPES:
+            raise ApiError(400, "FORM_TYPE_INVALID", f"未知表单类型：{form_type}", "form_type")
+        clauses.append("form_type = ?")
+        params.append(form_type)
+    if match_label:
+        clauses.append("match_label = ?")
+        params.append(match_label)
+    return clauses, params
+
+
+@router.get("/responses")
+def list_responses(
+    mode: str = Query(..., description="current_profile | latest_per_submitter | all_records"),
+    team_key: str | None = Query(default=None),
+    form_type: str | None = Query(default=None),
+    match_label: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict[str, Any]:
+    if mode not in READ_MODES:
+        raise ApiError(
+            400,
+            "VALIDATION_ERROR",
+            f"mode 只能是 {' / '.join(sorted(READ_MODES))}（收到 {mode!r}）；契约要求显式指定读法，避免把流水当档案",
+            "mode",
+        )
+    limit, offset = page_bounds(limit, offset)
+    clauses, params = _filters(team_key, form_type, match_label)
+
+    if mode == "current_profile":
+        if form_type and form_type != "off_field":
+            return {"mode": mode, "total": 0, "items": [], "record_count": 0}
+        extra = ["r.form_type = 'off_field'", "r.is_superseded = 0"]
+        where = " AND ".join(["1=1", *extra, *(c.replace("team_key", "r.team_key") for c in clauses)])
+        rows = conn.execute(
+            f"""
+            SELECT r.* FROM raw_response r
+            WHERE {where}
+              AND r.id = (
+                SELECT x.id FROM raw_response x
+                WHERE x.team_key = r.team_key AND x.form_type = 'off_field' AND x.is_superseded = 0
+                ORDER BY x.created_at DESC, x.id DESC LIMIT 1
+              )
+            ORDER BY r.team_key
+            """,
+            params,
+        ).fetchall()
+        total = len(rows)
+        page = rows[offset : offset + limit]
+        items = []
+        for row in page:
+            item = response_dict(row)
+            item["edited_by"] = latest_edit_by(conn, int(row["id"]))
+            items.append(item)
+        return {"mode": mode, "total": total, "items": items, "record_count": total}
+
+    if mode == "latest_per_submitter":
+        extra = ["is_superseded = 0"]
+        where = " AND ".join(["1=1", *extra, *clauses]) if (extra or clauses) else "1=1"
+        rows = conn.execute(
+            f"SELECT * FROM raw_response WHERE {where} ORDER BY created_at DESC, id DESC", params
+        ).fetchall()
+        seen: set[tuple[Any, ...]] = set()
+        deduped: list[sqlite3.Row] = []
+        for row in rows:
+            key = (row["team_key"], row["form_type"], row["match_label"], row["submitter"])
+            if key in seen:
+                continue
+            seen.add(key)
+            deduped.append(row)
+        total = len(deduped)
+        items = []
+        for row in deduped[offset : offset + limit]:
+            item = response_dict(row)
+            item["edited_by"] = latest_edit_by(conn, int(row["id"]))
+            items.append(item)
+        return {"mode": mode, "total": total, "items": items, "record_count": total}
+
+    # all_records：全部流水（含已作废），附带冲突信息
+    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+    total = int(conn.execute(f"SELECT count(*) FROM raw_response{where}", params).fetchone()[0])
+    rows = conn.execute(
+        f"SELECT * FROM raw_response{where} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+        [*params, limit, offset],
+    ).fetchall()
+    # 冲突按（队伍, 表单, 场次）分组、只看非作废行
+    group_filters: list[str] = ["is_superseded = 0"]
+    group_params: list[Any] = []
+    if team_key:
+        group_filters.append("team_key = ?")
+        group_params.append(check_team_key_format(team_key))
+    if form_type:
+        group_filters.append("form_type = ?")
+        group_params.append(form_type)
+    if match_label:
+        group_filters.append("match_label = ?")
+        group_params.append(match_label)
+    live_rows = conn.execute(
+        f"SELECT * FROM raw_response WHERE {' AND '.join(group_filters)}", group_params
+    ).fetchall()
+    groups: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
+    for row in live_rows:
+        key = (row["team_key"], row["form_type"], row["match_label"])
+        groups.setdefault(key, []).append(
+            {"payload": payload_of(row), "submitter": row["submitter"]}
+        )
+    conflicts_by_group = {key: field_conflicts(rows_) for key, rows_ in groups.items()}
+
+    items = []
+    for row in rows:
+        item = response_dict(row)
+        item["edited_by"] = latest_edit_by(conn, int(row["id"]))
+        item["record_count"] = total
+        item["field_conflicts"] = conflicts_by_group.get(
+            (row["team_key"], row["form_type"], row["match_label"]), []
+        )
+        items.append(item)
+    all_conflicts = field_conflicts(
+        [{"payload": payload_of(row), "submitter": row["submitter"]} for row in live_rows]
+    )
+    return {
+        "mode": mode,
+        "total": total,
+        "items": items,
+        "record_count": total,
+        "field_conflicts": all_conflicts,
+    }
+
+
+# ---------------------------------------------------------------------- PATCH /responses/{id}
+@router.patch("/responses/{response_id}")
+def patch_response(
+    response_id: int,
+    body: ResponsePatch,
+    request: Request,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict[str, Any]:
+    ctx = get_ctx(request)
+    row = get_response_or_404(conn, response_id)
+    form_type = row["form_type"]
+    clean, flags = validate_payload(ctx.config, form_type, body.payload, partial=True)
+    if not clean:
+        raise ApiError(
+            400,
+            "VALIDATION_ERROR",
+            "payload 里没有任何字段（PATCH 至少给一个 key，null 表示删除该字段）",
+            "payload",
+        )
+    edited_by = (body.edited_by or "").strip() or row["submitter"]
+    old = payload_of(row)
+    merged, changed = shallow_merge(old, clean)
+    now = utc_now()
+    reason = _merge_flag_reason(row["flag_reason"], flags)
+    with transaction(conn):
+        _record_edits(conn, response_id, edited_by, now, old, merged, changed)
+        conn.execute(
+            "UPDATE raw_response SET payload = ?, flag_reason = ?, flagged = ?, updated_at = ? WHERE id = ?",
+            (json.dumps(merged, ensure_ascii=False, sort_keys=True), reason, 1 if reason else 0, now, response_id),
+        )
+    _log_payload(
+        "response_patch",
+        id=response_id,
+        form_type=form_type,
+        team_key=row["team_key"],
+        edited_by=edited_by,
+        updated=changed,
+        payload=merged,
+    )
+    return {
+        "id": response_id,
+        "updated": changed,
+        "edited_at": to_local_iso(now),
+        "changed_fields": sorted(changed),
+    }
+
+
+# ---------------------------------------------------------------------- refill
+@router.post("/responses/{response_id}/refill", status_code=201)
+def refill_response(
+    response_id: int,
+    request: Request,
+    body: RefillRequest | None = None,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict[str, Any]:
+    """D-069 / D-074：按 form_type 分流。
+
+    - ``off_field`` → ``mode=edit``：改的是同一份档案（同一行 id）。
+    - ``on_field`` / ``direct`` → ``mode=new``：新开一条流水，同提交者旧行作废。
+    """
+    ctx = get_ctx(request)
+    row = get_response_or_404(conn, response_id)
+    form_type = row["form_type"]
+    submitter = ((body.submitter if body else None) or row["submitter"]).strip() or row["submitter"]
+    old = payload_of(row)
+    override = (body.payload if body else None) or {}
+    flags: list[str] = []
+    merged = old
+    changed: list[str] = []
+    if override:
+        clean, flags = validate_payload(ctx.config, form_type, override, partial=True)
+        merged, changed = shallow_merge(old, clean)
+    now = utc_now()
+
+    if form_type == "off_field":
+        with transaction(conn):
+            _record_edits(conn, response_id, submitter, now, old, merged, changed)
+            conn.execute(
+                "UPDATE raw_response SET payload = ?, updated_at = ? WHERE id = ?",
+                (json.dumps(merged, ensure_ascii=False, sort_keys=True), now, response_id),
+            )
+        _log_payload(
+            "response_refill_edit",
+            id=response_id,
+            form_type=form_type,
+            team_key=row["team_key"],
+            submitter=submitter,
+            changed=changed,
+        )
+        return {
+            "id": response_id,
+            "mode": "edit",
+            "form_type": form_type,
+            "payload": merged,
+            "updated": changed,
+            "updated_at": to_local_iso(now),
+        }
+
+    with transaction(conn):
+        cursor = conn.execute(
+            """
+            INSERT INTO raw_response
+                (form_type, team_key, match_label, submitter, payload, pending_media,
+                 flagged, flag_reason, client_ip, user_agent, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                form_type,
+                row["team_key"],
+                row["match_label"],
+                submitter,
+                json.dumps(merged, ensure_ascii=False, sort_keys=True),
+                1 if flags else 0,
+                _merge_flag_reason(None, flags),
+                None,
+                None,
+                now,
+                now,
+            ),
+        )
+        new_id = int(cursor.lastrowid)
+        superseded = supersede_responses(
+            conn,
+            team_key=row["team_key"],
+            form_type=form_type,
+            match_label=row["match_label"],
+            submitter=submitter,
+            keep_id=new_id,
+        )
+    _log_payload(
+        "response_refill_new",
+        id=new_id,
+        from_id=response_id,
+        form_type=form_type,
+        team_key=row["team_key"],
+        match_label=row["match_label"],
+        submitter=submitter,
+        superseded_ids=superseded,
+        payload=merged,
+    )
+    return {
+        "id": new_id,
+        "mode": "new",
+        "from_id": response_id,
+        "form_type": form_type,
+        "superseded_ids": superseded,
+        "created_at": to_local_iso(now),
+    }

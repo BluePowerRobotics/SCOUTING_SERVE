@@ -1,0 +1,317 @@
+"""报表接口（契约 §5）：总览表、单队情报页、战术板。
+
+口径（D-097 / D-098 / D-082，写死在这里，别在别处再算一遍）：
+
+- 均值分母 = **填了该字段**且 ``is_superseded=0`` 的行；没有样本返回 ``null``，不是 0。
+- 率类字段（能否投大球等）额外给 ``*_sample_n``，让看板能说清"几个人看到过"。
+- 已作废的旧流水不进任何均值；单队页单独给 ``superseded_count`` 说明被覆盖了几条。
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from statistics import fmean
+from typing import Any, Iterable
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import Response
+
+from ..db.repo import (
+    field_conflicts,
+    my_team_keys,
+    next_own_match,
+    opponents_of,
+    payload_of,
+    team_visible_images,
+)
+from ..db.rows import attachment_dict, match_dict, team_dict
+from .deps import get_db, json_with_etag, require_team
+
+router = APIRouter(prefix="/api", tags=["reports"])
+
+OVERVIEW_COLUMNS = ["队号", "队名", "得分均值", "自动球数均值", "能否投大球", "防守评分", "记录数"]
+
+# 契约 §5 的列名映射到 forms.json 里的字段 key（字段真相源变了这里会跟着变空，但不会崩）
+SCORE_FIELD = "teleop_score"
+AUTO_BALLS_FIELD = "auto_balls"
+CAN_SHOOT_FIELD = "can_shoot_large"
+DEFENSE_FIELD = "defense_rating"
+PATHS_FIELD = "paths"
+
+
+def _numbers(rows: Iterable[sqlite3.Row], field: str) -> list[float]:
+    values: list[float] = []
+    for row in rows:
+        payload = payload_of(row)
+        if field not in payload:
+            continue
+        value = payload[field]
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, (int, float)):
+            values.append(float(value))
+    return values
+
+
+def _rate(rows: Iterable[sqlite3.Row], field: str) -> tuple[float | None, int]:
+    values: list[float] = []
+    for row in rows:
+        payload = payload_of(row)
+        if field not in payload:
+            continue
+        value = payload[field]
+        if isinstance(value, bool):
+            values.append(1.0 if value else 0.0)
+        elif isinstance(value, (int, float)):
+            values.append(1.0 if float(value) else 0.0)
+    if not values:
+        return None, 0
+    return fmean(values), len(values)
+
+
+def _mean(values: list[float]) -> float | None:
+    return fmean(values) if values else None
+
+
+def _round(value: float | None, digits: int = 2) -> float | None:
+    return None if value is None else round(value, digits)
+
+
+def _on_field_rows(conn: sqlite3.Connection, team_key: str | None = None) -> list[sqlite3.Row]:
+    sql = "SELECT * FROM raw_response WHERE form_type = 'on_field' AND is_superseded = 0"
+    params: list[Any] = []
+    if team_key is not None:
+        sql += " AND team_key = ?"
+        params.append(team_key)
+    sql += " ORDER BY created_at, id"
+    return conn.execute(sql, params).fetchall()
+
+
+def _stats(rows: list[sqlite3.Row]) -> dict[str, Any]:
+    scores = _numbers(rows, SCORE_FIELD)
+    auto = _numbers(rows, AUTO_BALLS_FIELD)
+    defense = _numbers(rows, DEFENSE_FIELD)
+    large_rate, large_n = _rate(rows, CAN_SHOOT_FIELD)
+    return {
+        "avg_score": _round(_mean(scores)),
+        "avg_score_n": len(scores),
+        "avg_auto_balls": _round(_mean(auto)),
+        "avg_auto_balls_n": len(auto),
+        "can_shoot_large": _round(large_rate, 3),
+        "can_shoot_large_sample_n": large_n,
+        "avg_defense": _round(_mean(defense)),
+        "avg_defense_n": len(defense),
+        "record_count": len(rows),
+    }
+
+
+# ---------------------------------------------------------------------- 总览
+@router.get("/report/overview")
+def overview(request: Request, conn: sqlite3.Connection = Depends(get_db)) -> Response:
+    teams = conn.execute("SELECT * FROM team ORDER BY team_key").fetchall()
+    grouped: dict[str, list[sqlite3.Row]] = {}
+    for row in _on_field_rows(conn):
+        grouped.setdefault(row["team_key"], []).append(row)
+
+    rows = []
+    for team_row in teams:
+        stats = _stats(grouped.get(team_row["team_key"], []))
+        rows.append(
+            {
+                "team_key": team_row["team_key"],
+                "team_name": team_row["team_name"],
+                "avg_score": stats["avg_score"],
+                "avg_auto_balls": stats["avg_auto_balls"],
+                "can_shoot_large": stats["can_shoot_large"],
+                "avg_defense": stats["avg_defense"],
+                "record_count": stats["record_count"],
+                # 附加样本数：看板能区分「没人看过」和「看过 3 场」
+                "avg_score_n": stats["avg_score_n"],
+                "avg_auto_balls_n": stats["avg_auto_balls_n"],
+                "can_shoot_large_sample_n": stats["can_shoot_large_sample_n"],
+                "avg_defense_n": stats["avg_defense_n"],
+            }
+        )
+    payload = {"columns": OVERVIEW_COLUMNS, "rows": rows}
+    return json_with_etag(request, payload)
+
+
+# ---------------------------------------------------------------------- 单队情报
+@router.get("/report/team/{team_key}")
+def team_report(
+    team_key: str, request: Request, conn: sqlite3.Connection = Depends(get_db)
+) -> dict[str, Any]:
+    team_row = require_team(conn, team_key)
+    key = team_row["team_key"]
+
+    profile_row = conn.execute(
+        """
+        SELECT * FROM raw_response
+        WHERE team_key = ? AND form_type = 'off_field' AND is_superseded = 0
+        ORDER BY created_at DESC, id DESC LIMIT 1
+        """,
+        (key,),
+    ).fetchone()
+    profile: dict[str, Any] = {}
+    profile_id = None
+    profile_edited_by = None
+    profile_updated_at = None
+    if profile_row is not None:
+        from ..core.timeutil import to_local_iso
+        from ..db.repo import latest_edit_by
+
+        profile = payload_of(profile_row)
+        profile_id = int(profile_row["id"])
+        profile_edited_by = latest_edit_by(conn, profile_id) or profile_row["submitter"]
+        profile_updated_at = to_local_iso(profile_row["updated_at"])
+
+    image_rows = team_visible_images(conn, key)
+    image_items = [attachment_dict(row) for row in image_rows]
+
+    match_rows = conn.execute(
+        """
+        SELECT r.* FROM raw_response r
+        WHERE r.team_key = ? AND r.form_type = 'on_field' AND r.is_superseded = 0
+        ORDER BY r.match_label, r.id
+        """,
+        (key,),
+    ).fetchall()
+    schedule = {
+        row["match_label"]: row
+        for row in conn.execute("SELECT * FROM event_match").fetchall()
+    }
+
+    grouped: dict[str | None, list[sqlite3.Row]] = {}
+    for row in match_rows:
+        grouped.setdefault(row["match_label"], []).append(row)
+
+    matches: list[dict[str, Any]] = []
+    for label, rows in grouped.items():
+        scores = _numbers(rows, SCORE_FIELD)
+        paths: list[dict[str, Any]] = []
+        for row in rows:
+            payload = payload_of(row)
+            raw_paths = payload.get(PATHS_FIELD)
+            if isinstance(raw_paths, list):
+                for path in raw_paths:
+                    if isinstance(path, list):
+                        paths.append({"points": path, "response_id": row["id"], "submitter": row["submitter"]})
+        latest = max(rows, key=lambda r: (r["created_at"], r["id"]))
+        matches.append(
+            {
+                "match_label": label,
+                "record_count": len(rows),
+                "record_id": int(latest["id"]),
+                "avg_score": _round(_mean(scores)),
+                "paths": paths,
+            }
+        )
+    matches.sort(
+        key=lambda item: (
+            schedule.get(item["match_label"]) is None,
+            (schedule[item["match_label"]]["scheduled_at"] or "") if schedule.get(item["match_label"]) else "",
+            item["match_label"] or "",
+        )
+    )
+
+    all_rows = _on_field_rows(conn, key)
+    stats = _stats(all_rows)
+    superseded_count = int(
+        conn.execute(
+            "SELECT count(*) FROM raw_response WHERE team_key = ? AND form_type = 'on_field' AND is_superseded = 1",
+            (key,),
+        ).fetchone()[0]
+    )
+    payload: dict[str, Any] = {
+        "team": team_dict(team_row),
+        "images": [item["rel_path"] for item in image_items],
+        "image_items": image_items,
+        "profile": profile,
+        "profile_id": profile_id,
+        "profile_updated_at": profile_updated_at,
+        "profile_edited_by": profile_edited_by,
+        "matches": matches,
+        "aggregate": {
+            "matches_seen": len(matches),
+            "avg_score": stats["avg_score"],
+            "avg_score_n": stats["avg_score_n"],
+            "can_shoot_large_rate": stats["can_shoot_large"],
+            "can_shoot_large_sample_n": stats["can_shoot_large_sample_n"],
+            "superseded_count": superseded_count,
+        },
+    }
+    return payload
+
+
+# ---------------------------------------------------------------------- 战术板
+def _opponent_payload(conn: sqlite3.Connection, team_key: str) -> dict[str, Any]:
+    team_row = conn.execute("SELECT * FROM team WHERE team_key = ?", (team_key,)).fetchone()
+    rows = _on_field_rows(conn, team_key)
+    stats = _stats(rows)
+    image_items = [attachment_dict(row) for row in team_visible_images(conn, team_key, limit=6)]
+
+    paths: list[dict[str, Any]] = []
+    for row in rows:
+        payload = payload_of(row)
+        raw_paths = payload.get(PATHS_FIELD)
+        if not isinstance(raw_paths, list):
+            continue
+        for path in raw_paths:
+            if isinstance(path, list) and len(paths) < 10:
+                paths.append(
+                    {
+                        "match_label": row["match_label"],
+                        "points": path,
+                        "submitter": row["submitter"],
+                    }
+                )
+    conflicts = [
+        {"field": item["field"], "values": item["values"]}
+        for item in field_conflicts([{"payload": payload_of(row), "submitter": row["submitter"]} for row in rows])[:5]
+    ]
+    return {
+        "team_key": team_key,
+        "team_name": team_row["team_name"] if team_row else None,
+        "images": [item["rel_path"] for item in image_items],
+        "image_items": image_items,
+        "capabilities": {
+            "avg_score": stats["avg_score"],
+            "avg_score_n": stats["avg_score_n"],
+            "can_shoot_large_rate": stats["can_shoot_large"],
+            "can_shoot_large_sample_n": stats["can_shoot_large_sample_n"],
+            "avg_defense": stats["avg_defense"],
+            "record_count": stats["record_count"],
+        },
+        "paths": {"on_field": paths},
+        "conflicts": conflicts,
+        "profile": payload_of(conn.execute(
+            """
+            SELECT * FROM raw_response
+            WHERE team_key = ? AND form_type = 'off_field' AND is_superseded = 0
+            ORDER BY created_at DESC, id DESC LIMIT 1
+            """,
+            (team_key,),
+        ).fetchone() or {"payload": "{}"}),
+    }
+
+
+@router.get("/report/tactic")
+def tactic_report(conn: sqlite3.Connection = Depends(get_db)) -> dict[str, Any]:
+    mine = my_team_keys(conn)
+    match_row = next_own_match(conn, mine)
+    if match_row is None:
+        return {
+            "next_match": None,
+            "opponents": [],
+            "note": (
+                "没有找到我方（" + ", ".join(mine) + "）的下一场比赛；请导入赛程 CSV、检查 app_config.my_team_keys"
+                if mine
+                else "app_config.my_team_keys 为空，无法判断哪场是我方比赛"
+            ),
+        }
+    opponent_keys = opponents_of(match_row, mine)
+    schedule = match_dict(match_row)
+    return {
+        "next_match": {**schedule, "opponents": opponent_keys},
+        "opponents": [_opponent_payload(conn, key) for key in opponent_keys],
+    }

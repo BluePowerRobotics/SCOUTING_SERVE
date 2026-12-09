@@ -1,0 +1,81 @@
+"""路由共用依赖与小工具（不写业务逻辑）。"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sqlite3
+from typing import Any, Iterator
+
+from fastapi import Request
+from fastapi.responses import JSONResponse, Response
+
+from ..core.errors import ApiError
+from ..db.connection import connection
+from ..state import AppState
+
+TEAM_KEY_RE = re.compile(r"^\d{4,5}$")
+MAX_PAGE_LIMIT = 500
+
+
+def get_ctx(request: Request) -> AppState:
+    return request.app.state.ctx  # type: ignore[attr-defined]
+
+
+def get_db(request: Request) -> Iterator[sqlite3.Connection]:
+    """FastAPI 依赖：每个请求一条短连接，请求结束即关。"""
+    ctx = get_ctx(request)
+    with connection(ctx.db_file) as conn:
+        yield conn
+
+
+def check_team_key_format(team_key: str) -> str:
+    key = (team_key or "").strip()
+    if not TEAM_KEY_RE.match(key):
+        raise ApiError(
+            400,
+            "TEAM_KEY_INVALID",
+            f"队号必须是 4~5 位数字（收到 {team_key!r}），例如 19725",
+            "team_key",
+        )
+    return key
+
+
+def require_team(conn: sqlite3.Connection, team_key: str) -> sqlite3.Row:
+    key = check_team_key_format(team_key)
+    row = conn.execute("SELECT * FROM team WHERE team_key = ?", (key,)).fetchone()
+    if row is None:
+        raise ApiError(
+            404,
+            "TEAM_NOT_FOUND",
+            f"队号 {key} 不在队伍库里。请先在 /admin 导入队伍 CSV，或检查是否输错",
+            "team_key",
+        )
+    return row
+
+
+def page_bounds(limit: int, offset: int) -> tuple[int, int]:
+    return max(1, min(int(limit or 50), MAX_PAGE_LIMIT)), max(0, int(offset or 0))
+
+
+def _etag_for(payload: Any) -> str:
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return '"' + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32] + '"'
+
+
+def json_with_etag(request: Request, payload: Any, *, extra_headers: dict[str, str] | None = None) -> Response:
+    """带 ETag 的 JSON 响应；命中 If-None-Match 返回 304（D-100：轮询省流量）。"""
+    etag = _etag_for(payload)
+    headers = {"ETag": etag, "Cache-Control": "no-cache"}
+    if extra_headers:
+        headers.update(extra_headers)
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    return JSONResponse(content=payload, headers=headers)
+
+
+def now_local() -> str:
+    from ..core.timeutil import local_iso_now
+
+    return local_iso_now()

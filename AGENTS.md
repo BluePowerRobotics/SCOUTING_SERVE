@@ -10,12 +10,19 @@
 | 2 | `docs/questions/00-总览与作答指引.md` | 计划书里的七处结构性矛盾，**当前阶段的全部工作都围绕澄清它们** |
 | 3 | `docs/decisions/` | 已经拍板的决策。**任何与技术选型有关的动作前必查** |
 | 4 | `docs/01-计划书-v1.md` | 用户原始计划的忠实转录。注意它是"愿望"，不是"规格" |
-| 5 | `docs/03-接口契约.md` | （待产出）冻结的接口。改动它需要走决策日志 |
+| 5 | `docs/03-接口契约.md` | **已冻结的接口**。改动它需要走决策日志 |
+| 6 | `docs/04-数据库设计.md` | **已冻结的表结构**。改动它同上 |
 
 ## 1. 当前阶段
 
-**设计/澄清阶段。没有可运行代码。**
-在用户裁决完 `docs/questions/` 里的阻塞级问题之前，**不要写实现代码**。写代码会固化一个可能错误的数据模型，返工成本远高于等待。
+**编码阶段（阻塞级问题已全部裁决）。**
+
+- 前 234 条（A/B/C 卷）与 45 条实现层问题（D-实现层 卷）**已全部有结论**，见 `docs/decisions/01-需求裁决.md` 的 13 批共 109 条决策。
+- **接口契约与表结构已冻结**（`docs/03`、`docs/04`）。写代码前先读这两份，不要自己发明字段名。
+- 目录结构与 agent 分工已冻结，见 §6。
+- 仍有几项**待用户提供**的输入（场地图、赛季规则细节、我方队号、域名），这些**不阻塞编码**，按 `TODO` 占位处理，见 `docs/02-目标书.md`。
+
+> 历史提醒（仍有效）：不确定的地方要**问**，不要自己编。用户是学生队伍，方案要能在现场被看懂和救活。
 
 ## 2. 硬性约定（来自用户计划书第六节，逐条都是硬要求）
 
@@ -57,21 +64,41 @@ docs: 建问题清单总览与作答指引
 - `.gitignore` 已排除 `uploads/ media/ photos/ data/ *.db *.sql`，**不要用 `git add -f` 绕过**。
 - 仓库是公开的。任何"赛场上拍到的别人家机器人"都属于第三方数据。
 
-## 6. 目录约定（编码开始后）
+## 6. 目录约定（**已冻结，见 D-073**）
 
 ```
-apps/web/          # Web 应用（框架待决策）
-  app/             # 路由
-  templates/       # 或 components/
-  static/
-packages/schema/   # 表单字段与接口的共享类型定义
-db/                # 迁移脚本
-docs/              # 全部文档，不得散落到别处
-scripts/           # 运维/导入/备份脚本
-deploy/            # cloudflared、服务安装、启动脚本
+backend/                 # FastAPI，backend-agent 独占
+  app/main.py
+  app/api/               # 路由，按端点分文件
+  app/db/                # 连接、迁移、仓储层
+  app/core/              # 校验、配置加载、图片处理、备份
+  config/forms.json      # ★ 唯一字段真相源，backend-agent 独占写
+  config/members.json    # 队员名单
+  tests/                 # pytest（D-107：覆盖 27 端点正常路径 + 契约字段断言）
+frontend/                # React + Vite + TS，frontend-agent 独占
+  src/pages/
+  src/components/
+  src/api/               # OpenAPI 生成的类型 + 请求封装
+  dist/                  # npm run build 产物，被后端 StaticFiles 托管
+docs/                    # captain 独占，全部文档，不得散落到别处
+scripts/                 # infra-agent 独占：备份、CSV 导入
+deploy/                  # infra-agent 独占：cloudflared 配置、start.bat
+db/migrations/           # 迁移脚本，只增不删
 ```
 
-> 具体路径以 `docs/02-技术选型.md` 冻结的为准，上面是建议骨架。
+**与旧版的差异**：不再用 `apps/web/` + `packages/schema/` 的多应用骨架。只有一个前端、一个后端，多一层目录只是增加解释成本。
+
+### 谁改哪些文件（写错就是冲突）
+
+| Agent | 独占目录 | 只读 |
+|---|---|---|
+| backend-agent | `backend/` | `docs/03` `docs/04` |
+| frontend-agent | `frontend/` | `docs/03` |
+| infra-agent | `scripts/` `deploy/` | `docs/04` |
+| captain | `docs/` 全部 | — |
+
+- **`backend/config/forms.json` 只有 backend-agent 能写**。前端的字段一律从 `GET /api/config/forms` 拿，**不得硬编码字段**。
+- **只有 Captain 执行 `git commit`**（D-073）：各 agent 干完一个任务后由 Captain 统一提交，避免多 agent 抢 `index.lock`，也保证 commit 信息风格统一。
 
 ## 7. 给自己（下一个 AI）的提醒
 

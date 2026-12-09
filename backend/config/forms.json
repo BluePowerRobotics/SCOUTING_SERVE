@@ -1,0 +1,391 @@
+{
+  "_comment": [
+    "本文件 = GET /api/config/forms 的响应体原样（形状唯一依据：docs/03-接口契约.md §1）。",
+    "形状：{ config_ver: \"0.1.0\", forms: { <form_type>: { form_type, label, title, description, fields } } }。",
+    "为什么不写成 { version: <int>, forms: [ ... ] }：契约 §1 明确 forms 是以 form_type 为键的对象，config_ver 是字符串 \"0.1.0\"（/api/health 同源），写成数组会丢掉按 form_type 直取的能力，属于自行发明形状。",
+    "冗余说明：forms 的键已等于 form_type，表单内再写一次 form_type 与 title 是为了让校验器（键名权威）与页面大标题（文案权威）各有单一来源；label 是契约字段（Tab/入口名），description 是给填表人看的一句提示。",
+    "唯一必填项是 team_key（D-029），它是 raw_response 的列、不进 payload，所以本文件所有字段一律 required:false。match_label（仅 on_field 必填，D-041；战术组填虚拟场次名 \"战术组\"，D-065）与 submitter（D-007）同为顶层列，不在此文件。",
+    "空值语义（D-009）：未观察 = 该 key 不出现或为 null，绝不写 0 / \"\" / false。0 分、0 球、false 只能来自用户主动选择。",
+    "题型枚举（冻结，契约 §9）：single_choice / multi_choice / number / boolean / text / image / path_list / tap_dots。选项值一律存英文 key，中文只在 label（D-032）。",
+    "auto_path_id 按 D-026 先置空：options: [] + visible: false + note。契约的规则是「空 options → 前端隐藏」，此处显式 visible:false 与之一致，两种实现都能正确隐藏。",
+    "数值边界：得分类 0–500、球数类 0–50（D-066）；评分类 0–10。越界由服务端存下并置于 flagged=1，不拒绝提交（D-063）。boolean 不带 min/max。",
+    "以下键不是契约明文定义的，属于本稿建议、需用户/契约确认：text 的 max_length、image 的 max_count、tap_dots 的 max_points、single_choice 的 visible。其中 image.max_count=5 有 D-057 直接依据。",
+    "题目顺序按比赛时间轴排（自动阶段 → 手动阶段 → 结束阶段 → 整体印象 → 绘图 → 总结，见 D-003），而非按字段重要度或字母序。",
+    "本文件是草稿：赛季相关的结束阶段动作名（endgame 选项文案）待用户按 BIOBUZZ 官方规则确认，只改 label 不改 key。"
+  ],
+  "config_ver": "0.1.0",
+  "forms": {
+    "on_field": {
+      "form_type": "on_field",
+      "label": "场上观察",
+      "title": "场上观察 · 看台上记单队一场",
+      "description": "一场 2.5 分钟，看完立刻填；只答你确实看到的，没留意就跳过——空着表示「未观察」，不会被当成 0。",
+      "fields": [
+        {
+          "key": "auto_path_id",
+          "type": "single_choice",
+          "label": "自动阶段路径",
+          "required": false,
+          "visible": false,
+          "options": [],
+          "note": "底图与路径选项待用户提供后填充"
+        },
+        {
+          "key": "auto_status",
+          "type": "single_choice",
+          "label": "自动阶段做成了吗",
+          "required": false,
+          "options": [
+            { "key": "not_moved", "label": "没动 / 停在原地" },
+            { "key": "moved_no_score", "label": "动了但没得分" },
+            { "key": "partial", "label": "做了一部分" },
+            { "key": "complete", "label": "完整完成" }
+          ]
+        },
+        {
+          "key": "auto_balls",
+          "type": "number",
+          "label": "自动阶段估计投进几个球",
+          "required": false,
+          "min": 0,
+          "max": 50
+        },
+        {
+          "key": "teleop_balls",
+          "type": "number",
+          "label": "手动阶段估计投进几个球",
+          "required": false,
+          "min": 0,
+          "max": 50
+        },
+        {
+          "key": "teleop_score",
+          "type": "number",
+          "label": "手动阶段估计得几分",
+          "required": false,
+          "min": 0,
+          "max": 500
+        },
+        {
+          "key": "shot_accuracy",
+          "type": "single_choice",
+          "label": "投篮准不准",
+          "required": false,
+          "options": [
+            { "key": "no_shot", "label": "基本没投" },
+            { "key": "low", "label": "不太准（经常偏）" },
+            { "key": "medium", "label": "一般" },
+            { "key": "high", "label": "很准（几乎都进）" }
+          ]
+        },
+        {
+          "key": "shoot_modes",
+          "type": "multi_choice",
+          "label": "能投哪些球",
+          "required": false,
+          "options": [
+            { "key": "ball_small", "label": "小球" },
+            { "key": "ball_large", "label": "大球" }
+          ]
+        },
+        {
+          "key": "can_shoot_large",
+          "type": "boolean",
+          "label": "本场有没有真投进过大球",
+          "required": false
+        },
+        {
+          "key": "endgame",
+          "type": "single_choice",
+          "label": "结束阶段做了什么",
+          "required": false,
+          "options": [
+            { "key": "none", "label": "什么都没做" },
+            { "key": "park", "label": "停在指定区域" },
+            { "key": "climb", "label": "攀爬上去" },
+            { "key": "other", "label": "其他" }
+          ]
+        },
+        {
+          "key": "score_methods",
+          "type": "multi_choice",
+          "label": "靠什么得分（可多选）",
+          "required": false,
+          "options": [
+            { "key": "shoot_ball", "label": "投球进目标" },
+            { "key": "push_ball", "label": "推球 / 把球推进得分区" },
+            { "key": "climb", "label": "攀爬" }
+          ]
+        },
+        {
+          "key": "drivetrain",
+          "type": "single_choice",
+          "label": "底盘类型",
+          "required": false,
+          "options": [
+            { "key": "swerve", "label": "Swerve 舵轮" },
+            { "key": "mecanum", "label": "麦轮（mecanum）" },
+            { "key": "x_drive", "label": "X 驱动" },
+            { "key": "tank", "label": "差速 / 履带" },
+            { "key": "unclear", "label": "看不清" }
+          ]
+        },
+        {
+          "key": "ball_jam",
+          "type": "boolean",
+          "label": "有没有明显卡球 / 卡机构",
+          "required": false
+        },
+        {
+          "key": "speed_rating",
+          "type": "number",
+          "label": "速度印象（0 很慢 – 10 很快）",
+          "required": false,
+          "min": 0,
+          "max": 10
+        },
+        {
+          "key": "defense_rating",
+          "type": "number",
+          "label": "防守强度（0 不防守 – 10 很强硬）",
+          "required": false,
+          "min": 0,
+          "max": 10
+        },
+        {
+          "key": "fault_observed",
+          "type": "boolean",
+          "label": "有没有明显故障 / 停机 / 重启",
+          "required": false
+        },
+        {
+          "key": "paths",
+          "type": "path_list",
+          "label": "典型路径（一张图画一条，可再加图）",
+          "required": false,
+          "max_points_per_path": 4,
+          "allow_multiple_paths": true
+        },
+        {
+          "key": "tap_points",
+          "type": "tap_dots",
+          "label": "关键位置打点（最多 8 个点）",
+          "required": false,
+          "max_points": 8
+        },
+        {
+          "key": "summary",
+          "type": "text",
+          "label": "一句话总结这台机器人",
+          "required": false,
+          "max_length": 300
+        }
+      ]
+    },
+    "off_field": {
+      "form_type": "off_field",
+      "label": "场下沟通",
+      "title": "场下沟通 · Pits 区访谈档案（一队一份）",
+      "description": "一支队伍一份档案；打开会自动带出前面队友已填的内容，直接改就行，每次改动都会留痕。",
+      "fields": [
+        {
+          "key": "interview_source",
+          "type": "single_choice",
+          "label": "信息是从谁那里问到的",
+          "required": false,
+          "options": [
+            { "key": "captain", "label": "队长" },
+            { "key": "programmer", "label": "程序员 / 操作手" },
+            { "key": "other_member", "label": "其他队员" },
+            { "key": "coach", "label": "教练 / 导师" },
+            { "key": "no_interview", "label": "没访谈，只看照片推断" }
+          ]
+        },
+        {
+          "key": "launcher_type",
+          "type": "single_choice",
+          "label": "发射机构类型",
+          "required": false,
+          "options": [
+            { "key": "flywheel", "label": "飞轮" },
+            { "key": "catapult", "label": "弹射 / 弹簧" },
+            { "key": "pusher", "label": "推杆（直接推球）" },
+            { "key": "none", "label": "没有发射机构" },
+            { "key": "other", "label": "其他" }
+          ]
+        },
+        {
+          "key": "launcher_detail",
+          "type": "text",
+          "label": "发射机构细节（几个电机、单双飞轮、射程）",
+          "required": false,
+          "max_length": 200
+        },
+        {
+          "key": "robot_size",
+          "type": "single_choice",
+          "label": "机器人尺寸",
+          "required": false,
+          "options": [
+            { "key": "18x18x18", "label": "满尺寸（18×18×18 英寸）" },
+            { "key": "under_18", "label": "小于满尺寸" },
+            { "key": "unclear", "label": "没量过 / 不知道" }
+          ]
+        },
+        {
+          "key": "robot_weight_kg",
+          "type": "number",
+          "label": "机器人重量（kg）",
+          "required": false,
+          "min": 0,
+          "max": 100
+        },
+        {
+          "key": "drivetrain",
+          "type": "single_choice",
+          "label": "底盘传动",
+          "required": false,
+          "options": [
+            { "key": "swerve", "label": "Swerve 舵轮" },
+            { "key": "mecanum", "label": "麦轮（mecanum）" },
+            { "key": "x_drive", "label": "X 驱动" },
+            { "key": "tank", "label": "差速 / 履带" },
+            { "key": "other", "label": "其他" }
+          ]
+        },
+        {
+          "key": "score_methods",
+          "type": "multi_choice",
+          "label": "得分方式（可多选）",
+          "required": false,
+          "options": [
+            { "key": "shoot_ball", "label": "投球进目标" },
+            { "key": "push_ball", "label": "推球 / 把球推进得分区" },
+            { "key": "climb", "label": "攀爬" }
+          ]
+        },
+        {
+          "key": "auto_capable",
+          "type": "boolean",
+          "label": "自动阶段能否自己完成得分动作",
+          "required": false
+        },
+        {
+          "key": "climb_capable",
+          "type": "boolean",
+          "label": "有没有攀爬能力",
+          "required": false
+        },
+        {
+          "key": "vision_capable",
+          "type": "boolean",
+          "label": "有没有用视觉 / 相机辅助（自瞄、定位）",
+          "required": false
+        },
+        {
+          "key": "pit_photos",
+          "type": "image",
+          "label": "机器人照片（只拍机器人，不要拍到人）",
+          "required": false,
+          "max_count": 5
+        },
+        {
+          "key": "oral_note",
+          "type": "text",
+          "label": "口述补充（他们说的计划、弱点、下赛季打算）",
+          "required": false,
+          "max_length": 1000
+        }
+      ]
+    },
+    "direct": {
+      "form_type": "direct",
+      "label": "直接交流",
+      "title": "直接交流 · 全题型测试表单",
+      "description": "这是测试表单：每道题只用来验证一种题型能不能正常显示和入库，随便填，不承担比赛数据。",
+      "fields": [
+        {
+          "key": "t_single_choice",
+          "type": "single_choice",
+          "label": "【单选】选一项",
+          "required": false,
+          "options": [
+            { "key": "opt_a", "label": "选项 A" },
+            { "key": "opt_b", "label": "选项 B" },
+            { "key": "opt_c", "label": "选项 C" }
+          ]
+        },
+        {
+          "key": "t_multi_choice",
+          "type": "multi_choice",
+          "label": "【多选】可多选，也可一个都不选",
+          "required": false,
+          "options": [
+            { "key": "opt_a", "label": "选项 A" },
+            { "key": "opt_b", "label": "选项 B" },
+            { "key": "opt_c", "label": "选项 C" },
+            { "key": "opt_d", "label": "选项 D" }
+          ]
+        },
+        {
+          "key": "t_number",
+          "type": "number",
+          "label": "【数字】得分类区间 0–500",
+          "required": false,
+          "min": 0,
+          "max": 500
+        },
+        {
+          "key": "t_number_small",
+          "type": "number",
+          "label": "【数字】球数类区间 0–50",
+          "required": false,
+          "min": 0,
+          "max": 50
+        },
+        {
+          "key": "t_boolean",
+          "type": "boolean",
+          "label": "【布尔】是 / 否",
+          "required": false
+        },
+        {
+          "key": "t_text",
+          "type": "text",
+          "label": "【文本】短文本（一行）",
+          "required": false,
+          "max_length": 200
+        },
+        {
+          "key": "t_text_long",
+          "type": "text",
+          "label": "【文本】长文本（多行，测换行与引号）",
+          "required": false,
+          "max_length": 2000
+        },
+        {
+          "key": "t_image",
+          "type": "image",
+          "label": "【图片】最多 5 张",
+          "required": false,
+          "max_count": 5
+        },
+        {
+          "key": "t_paths",
+          "type": "path_list",
+          "label": "【路径图】画一条路径，可再加图",
+          "required": false,
+          "max_points_per_path": 4,
+          "allow_multiple_paths": true
+        },
+        {
+          "key": "t_tap_dots",
+          "type": "tap_dots",
+          "label": "【打点】最多 10 个点",
+          "required": false,
+          "max_points": 10
+        }
+      ]
+    }
+  }
+}

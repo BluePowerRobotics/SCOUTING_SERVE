@@ -27,7 +27,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import API_VERSION
 from .api import admin as admin_api
-from .api import config_api, export_api, health, images, matches, reports, responses, teams
+from .api import config_api, export_api, health, images, matches, memos, reports, responses, teams
 from .api import settings as settings_api
 from .core.config_store import ConfigError, ConfigStore
 from .core.errors import error_body, install_error_handlers
@@ -205,6 +205,7 @@ def create_app() -> FastAPI:
     app.include_router(settings_api.router)
     app.include_router(teams.router)
     app.include_router(matches.router)
+    app.include_router(memos.router)
     app.include_router(responses.router)
     app.include_router(images.router)
     app.include_router(reports.router)

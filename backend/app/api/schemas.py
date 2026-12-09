@@ -45,6 +45,16 @@ class RefillRequest(BaseModel):
     payload: dict[str, Any] | None = None
 
 
+class MemoCreate(BaseModel):
+    """新建备忘录（docs/04 memo 表）。created_at 由 DB 默认值生成，客户端传了忽略。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    team_key: str | None = None
+    body: str
+    created_by: str
+
+
 class ReloadResult(BaseModel):
     ok: bool
     config_ver: str

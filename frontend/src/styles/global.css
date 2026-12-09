@@ -820,6 +820,97 @@ select.text-input {
   gap: 8px;
 }
 
+/* F-08：必看区 + 「更多」折叠区 */
+
+.form-section-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 2px 2px 0;
+}
+
+.form-section-copy {
+  min-width: 0;
+}
+
+.form-section-title {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--blue-900);
+}
+
+.form-section-hint {
+  margin-top: 2px;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.form-section-count {
+  flex: 0 0 auto;
+  color: var(--blue-700);
+  font-size: 16px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.more-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 52px;
+  padding: 12px 14px;
+  border: 1px dashed #9dbdf0;
+  border-radius: var(--radius);
+  background: var(--blue-050);
+  color: var(--blue-900);
+  font-size: 16px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.more-toggle:active:not(:disabled) {
+  background: var(--blue-100);
+}
+
+.more-toggle-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.more-count {
+  flex: 0 0 auto;
+  color: var(--blue-700);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.more-chevron {
+  flex: 0 0 auto;
+  display: inline-block;
+  font-size: 18px;
+  line-height: 1;
+  transform: rotate(0deg);
+}
+
+.more-toggle.is-open .more-chevron {
+  transform: rotate(180deg);
+}
+
+.more-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.more-fields[hidden] {
+  display: none;
+}
+
 .field-head {
   display: flex;
   align-items: flex-start;

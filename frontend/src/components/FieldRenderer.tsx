@@ -29,7 +29,12 @@ export function FieldRenderer({
   const required = field.required === true;
 
   return (
-    <section className="field-card" data-testid={`field-${field.key}`} data-field-type={field.type}>
+    <section
+      className="field-card"
+      data-testid={`field-${field.key}`}
+      data-field-type={field.type}
+      data-core={field.core === true ? 'true' : 'false'}
+    >
       <div className="field-head">
         <h3 className="field-label">{field.label}</h3>
         {required ? <span className="required-tag">必填</span> : null}

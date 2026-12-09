@@ -131,8 +131,14 @@ export function FormPage({ formType }: FormPageProps) {
   const [uploadedCount, setUploadedCount] = useState(0);
   const filesForUpload = useRef<File[]>([]);
 
+  // F-08：折叠状态只活在当前填写页，不写 localStorage；换表单/再填一队都回到收起
+  const [moreOpen, setMoreOpen] = useState(false);
+
   const formDef = formsData?.forms?.[formType] ?? null;
   const fields = useMemo(() => visibleFields(formDef?.fields ?? []), [formDef]);
+  const coreFields = useMemo(() => fields.filter((field) => field.core === true), [fields]);
+  const moreFields = useMemo(() => fields.filter((field) => field.core !== true), [fields]);
+  const hasCore = coreFields.length > 0;
 
   /* ---------------- 队伍名单（加载失败退化为手输） ---------------- */
   useEffect(() => {
@@ -222,6 +228,11 @@ export function FormPage({ formType }: FormPageProps) {
   useEffect(() => {
     return () => window.clearInterval(cooldownTimer.current);
   }, []);
+
+  // 换一张表单（含从首页再次进场）时折叠区必须回到收起，避免误以为上次展开=都填了
+  useEffect(() => {
+    setMoreOpen(false);
+  }, [formType]);
 
   const startCooldown = useCallback(() => {
     setCooldown(8);
@@ -413,6 +424,7 @@ export function FormPage({ formType }: FormPageProps) {
     setUploadPhase('idle');
     setUploadError('');
     setUploadedCount(0);
+    setMoreOpen(false);
     filesForUpload.current = [];
     scrollToTop();
   };
@@ -534,6 +546,18 @@ export function FormPage({ formType }: FormPageProps) {
 
   const suggestions = Array.from(new Set(['战术组', ...matchLabels])).filter(Boolean);
 
+  const renderFieldCard = (field: FieldDef) => (
+    <FieldRenderer
+      key={field.key}
+      field={field}
+      value={values[field.key]}
+      images={images[field.key] ?? []}
+      onValueChange={setValue}
+      onImagesChange={setFieldImages}
+      disabled={submitting}
+    />
+  );
+
   /* ---------------- 填表 ---------------- */
   return (
     <PageShell title={title} subtitle={`填写人：${member}`}>
@@ -560,6 +584,18 @@ export function FormPage({ formType }: FormPageProps) {
       ) : null}
 
       <form className="form-body" onSubmit={handleSubmit} noValidate>
+        {hasCore ? (
+          <div className="form-section-head" data-testid="core-section">
+            <div className="form-section-copy">
+              <h2 className="form-section-title">必看区</h2>
+              <p className="form-section-hint">
+                队号、场次和 {coreFields.length} 道必看题常显；赶时间只填这些也能提交。
+              </p>
+            </div>
+            <span className="form-section-count">{coreFields.length} 题</span>
+          </div>
+        ) : null}
+
         <section className="card meta-card">
           <h3 className="section-title">这是哪支队</h3>
           <label className="meta-label" htmlFor="team-select">
@@ -644,17 +680,41 @@ export function FormPage({ formType }: FormPageProps) {
           </>
         ) : null}
 
-        {fields.map((field: FieldDef) => (
-          <FieldRenderer
-            key={field.key}
-            field={field}
-            value={values[field.key]}
-            images={images[field.key] ?? []}
-            onValueChange={setValue}
-            onImagesChange={setFieldImages}
-            disabled={submitting}
-          />
-        ))}
+        {hasCore ? (
+          <>
+            {coreFields.map(renderFieldCard)}
+
+            {moreFields.length > 0 ? (
+              <>
+                <button
+                  type="button"
+                  className={`more-toggle${moreOpen ? ' is-open' : ''}`}
+                  aria-expanded={moreOpen}
+                  aria-controls="more-fields"
+                  data-testid="more-toggle"
+                  disabled={submitting}
+                  onClick={() => setMoreOpen((open) => !open)}
+                >
+                  <span className="more-toggle-label">更多（视情况填写）</span>
+                  <span className="more-count">{moreFields.length} 题</span>
+                  <span className="more-chevron" aria-hidden="true">
+                    ▾
+                  </span>
+                </button>
+                <div
+                  id="more-fields"
+                  className="more-fields"
+                  data-testid="more-fields"
+                  hidden={!moreOpen}
+                >
+                  {moreOpen ? moreFields.map(renderFieldCard) : null}
+                </div>
+              </>
+            ) : null}
+          </>
+        ) : (
+          fields.map(renderFieldCard)
+        )}
 
         {fields.length === 0 ? (
           <div className="empty-block">这张表单没有可显示的题目，请联系管理员检查后端配置。</div>

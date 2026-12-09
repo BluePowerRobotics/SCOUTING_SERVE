@@ -23,6 +23,8 @@ export interface FieldDef {
   key: string;
   type: FieldType;
   label: string;
+  /** F-08：true = 必看题常显；false/缺省 = 收进「更多」折叠区 */
+  core?: boolean;
   required?: boolean;
   visible?: boolean;
   options?: ChoiceOption[];

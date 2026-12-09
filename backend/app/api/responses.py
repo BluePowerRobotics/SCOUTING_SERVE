@@ -24,6 +24,7 @@ from ..core.timeutil import to_local_iso, utc_now
 from ..core.validation import shallow_merge, validate_payload
 from ..db.connection import transaction
 from ..db.repo import (
+    edit_counts,
     field_conflicts,
     latest_edit_by,
     payload_of,
@@ -77,6 +78,25 @@ def get_response_or_404(conn: sqlite3.Connection, response_id: int) -> sqlite3.R
     if row is None:
         raise ApiError(404, "RESPONSE_NOT_FOUND", f"答卷 {response_id} 不存在", "id")
     return row
+
+
+def _json_value(raw: Any) -> Any:
+    """edit_log 里 old_value / new_value 是 JSON 文本，返回前解成 JSON 值（t18）。"""
+    if raw is None:
+        return None
+    try:
+        return json.loads(raw)
+    except (TypeError, json.JSONDecodeError):
+        return raw
+
+
+def _attach_edit_counts(conn: sqlite3.Connection, items: list[dict[str, Any]]) -> None:
+    """GET /responses 的每条 item 附 ``edit_count``（t18）：一条聚合查询，不逐行查。"""
+    if not items:
+        return
+    counts = edit_counts(conn, [int(item["id"]) for item in items])
+    for item in items:
+        item["edit_count"] = int(counts.get(int(item["id"]), 0))
 
 
 def _log_payload(event: str, **fields: Any) -> None:
@@ -295,6 +315,7 @@ def list_responses(
             item = response_dict(row)
             item["edited_by"] = latest_edit_by(conn, int(row["id"]))
             items.append(item)
+        _attach_edit_counts(conn, items)
         return {"mode": mode, "total": total, "items": items, "record_count": total}
 
     if mode == "latest_per_submitter":
@@ -317,6 +338,7 @@ def list_responses(
             item = response_dict(row)
             item["edited_by"] = latest_edit_by(conn, int(row["id"]))
             items.append(item)
+        _attach_edit_counts(conn, items)
         return {"mode": mode, "total": total, "items": items, "record_count": total}
 
     # all_records：全部流水（含已作废），附带冲突信息
@@ -358,6 +380,7 @@ def list_responses(
             (row["team_key"], row["form_type"], row["match_label"]), []
         )
         items.append(item)
+    _attach_edit_counts(conn, items)
     all_conflicts = field_conflicts(
         [{"payload": payload_of(row), "submitter": row["submitter"]} for row in live_rows]
     )
@@ -535,3 +558,41 @@ def refill_response(
         "superseded_ids": superseded,
         "created_at": to_local_iso(now),
     }
+
+
+# ---------------------------------------------------------------------- GET /responses/{id}/edits
+@router.get("/responses/{response_id}/edits")
+def list_response_edits(
+    response_id: int,
+    limit: int = Query(default=200, description="最多返回多少条（默认 200）；超过 1000 按 1000 截断"),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict[str, Any]:
+    """D-047 的只读留痕：谁在什么时候把哪个字段从什么改成了什么。
+
+    ``old_value`` / ``new_value`` 在库里是 JSON 文本，这里**解成 JSON 值**返回
+    （null / 字符串 / 数组 / 对象原样）；新的在前（``edited_at DESC, id DESC``）。
+    ``limit`` 越界不报错：< 1 当 1，> 1000 当 1000。
+    """
+    get_response_or_404(conn, response_id)  # 不存在 → 404 RESPONSE_NOT_FOUND
+    capped = 1 if limit < 1 else min(limit, 1000)
+    rows = conn.execute(
+        """
+        SELECT field_key, old_value, new_value, edited_by, edited_at
+        FROM edit_log
+        WHERE response_id = ?
+        ORDER BY edited_at DESC, id DESC
+        LIMIT ?
+        """,
+        (response_id, capped),
+    ).fetchall()
+    items = [
+        {
+            "field_key": row["field_key"],
+            "old_value": _json_value(row["old_value"]),
+            "new_value": _json_value(row["new_value"]),
+            "edited_by": row["edited_by"],
+            "edited_at": to_local_iso(row["edited_at"]),
+        }
+        for row in rows
+    ]
+    return {"response_id": response_id, "items": items, "count": len(items)}

@@ -132,6 +132,22 @@ def latest_edit_by(conn: sqlite3.Connection, response_id: int) -> str | None:
     return row["edited_by"] if row else None
 
 
+def edit_counts(conn: sqlite3.Connection, response_ids: Iterable[int]) -> dict[int, int]:
+    """批量取每条答卷的 edit_log 行数（t18）：一条聚合查询，避免列表接口 N+1。"""
+    ids = [int(i) for i in response_ids]
+    if not ids:
+        return {}
+    marks = ",".join("?" for _ in ids)
+    rows = conn.execute(
+        f"""
+        SELECT response_id, count(*) AS cnt FROM edit_log
+        WHERE response_id IN ({marks}) GROUP BY response_id
+        """,
+        ids,
+    ).fetchall()
+    return {int(row["response_id"]): int(row["cnt"]) for row in rows}
+
+
 def attachments_for(conn: sqlite3.Connection, response_ids: Iterable[int]) -> list[sqlite3.Row]:
     ids = [int(i) for i in response_ids]
     if not ids:

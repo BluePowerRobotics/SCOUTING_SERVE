@@ -709,6 +709,297 @@ def cdp_form_probe(browser: str, url: str, profile_dir: Path, budget_s: float = 
             )
 
 
+# ---------------------------------------------------------------- 备忘录页（/memo，t19）
+
+
+MEMO_BODY_SEL = '[data-testid="memo-body"]'
+MEMO_TEAM_SEL = '[data-testid="memo-team"]'
+MEMO_SUBMIT_SEL = '[data-testid="memo-submit"]'
+
+
+def _memo_set_js(selector: str, text: str) -> str:
+    """原生 setter + input 事件：让 React 受控组件确实吃到输入。"""
+    return (
+        "(() => {"
+        f" const el = document.querySelector({json.dumps(selector)});"
+        " if (!el) return 'no-el';"
+        " const proto = el instanceof window.HTMLTextAreaElement"
+        " ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;"
+        " const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;"
+        f" setter.call(el, {json.dumps(text)});"
+        " el.dispatchEvent(new Event('input', { bubbles: true }));"
+        " return 'set:' + (el.value || '').length;"
+        "})()"
+    )
+
+
+def _memo_click_js(selector: str) -> str:
+    return (
+        "(() => {"
+        f" const el = document.querySelector({json.dumps(selector)});"
+        " if (!el) return 'no-el';"
+        " el.click();"
+        " return 'clicked';"
+        "})()"
+    )
+
+
+def cdp_memo_probe(
+    browser: str, url: str, profile_dir: Path, team_key: str, budget_s: float = 60.0
+) -> dict:
+    """用 CDP 在真页面上走一遍 /memo（后端只连临时数据根）：
+
+    空态 → 写全局备忘 → 写队伍备忘 → 清空队伍输入看分组 → 删除（拦截 confirm）
+    → 拦断 /api/memos 看失败是否保留输入 → 清空内容看保存按钮是否 disabled。
+    """
+    port = free_port()
+    proc = subprocess.Popen(
+        [
+            browser,
+            "--headless=new",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-extensions",
+            "--disable-background-networking",
+            f"--user-data-dir={profile_dir}",
+            f"--remote-debugging-port={port}",
+            "about:blank",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    info: dict = {
+        "browser": Path(browser).name,
+        "initial_text": "",
+        "empty_seen": False,
+        "global_body": f"浏览器自证-全局备忘-{int(time.time() * 1000)}",
+        "global_page_ok": False,
+        "global_notice_seen": False,
+        "team_body": f"浏览器自证-队伍备忘-{int(time.time() * 1000)}",
+        "team_group_seen": False,
+        "team_api_status": 0,
+        "team_api_hit": None,
+        "cleared_titles": [],
+        "cleared_global": False,
+        "cleared_others": False,
+        "cleared_team_group": False,
+        "deleted_id": None,
+        "deleted_gone": False,
+        "fail_body": f"浏览器自证-失败保留-{int(time.time() * 1000)}",
+        "fail_body_kept": False,
+        "fail_error_seen": False,
+        "fail_error_text": "",
+        "fail_actual_value": "",
+        "submit_disabled_empty": False,
+        "submit_disabled_after_clear": False,
+        "final_text": "",
+        "note": "",
+    }
+    ws = None
+    try:
+        version = None
+        deadline = time.time() + 40
+        while time.time() < deadline:
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=3) as resp:
+                    version = json.loads(resp.read().decode("utf-8"))
+                break
+            except Exception:  # noqa: BLE001
+                time.sleep(0.4)
+        if not version:
+            info["note"] = f"{Path(browser).name} 的 CDP 端口 40 秒内没起来"
+            return info
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=5) as resp:
+            targets = json.loads(resp.read().decode("utf-8"))
+        target = next((t for t in targets if t.get("type") == "page"), None)
+        if target is None:
+            info["note"] = "CDP 没有 page target"
+            return info
+        ws = _WS(target["webSocketDebuggerUrl"])
+        cdp = _CDP(ws)
+        cdp.call("Page.enable")
+        cdp.call("Runtime.enable")
+        cdp.call("Page.navigate", {"url": url})
+
+        def page_text() -> str:
+            return str(
+                cdp.js(
+                    "document.querySelector('#root') ? document.querySelector('#root').innerText : ''"
+                )
+                or ""
+            )
+
+        def wait_text(needle: str, timeout: float = 12.0) -> bool:
+            start = time.time()
+            while time.time() - start < timeout:
+                if needle in page_text():
+                    return True
+                time.sleep(0.2)
+            return False
+
+        def wait_truthy(expr: str, timeout: float = 12.0) -> bool:
+            start = time.time()
+            while time.time() - start < timeout:
+                try:
+                    if cdp.js(expr):
+                        return True
+                except Exception:  # noqa: BLE001
+                    pass
+                time.sleep(0.2)
+            return False
+
+        def group_titles() -> list[str]:
+            got = cdp.js(
+                "Array.from(document.querySelectorAll('.memo-group-title'))"
+                ".map((el) => (el.textContent || '').trim())"
+            )
+            return [str(t) for t in (got or [])]
+
+        # 0) 空态：等页面渲染出空态（说明 GET /api/memos 已返回，不是还在 loading）
+        wait_text("队伍备忘录", budget_s)
+        info["empty_seen"] = wait_text("还没有任何备忘", 12.0)
+        info["initial_text"] = page_text()[:300]
+
+        # B36 初始态：空内容时按钮必须 disabled
+        info["submit_disabled_empty"] = bool(
+            cdp.js(
+                "(() => { const b = document.querySelector("
+                + json.dumps(MEMO_SUBMIT_SEL)
+                + "); return !!b && !!b.disabled; })()"
+            )
+        )
+
+        submit_enabled_js = (
+            "(() => { const b = document.querySelector("
+            + json.dumps(MEMO_SUBMIT_SEL)
+            + "); return !!b && !b.disabled; })()"
+        )
+
+        # 1) 写一条全局备忘（team_key 留空）
+        cdp.js(_memo_set_js(MEMO_BODY_SEL, info["global_body"]))
+        wait_truthy(submit_enabled_js, 6.0)
+        cdp.js(_memo_click_js(MEMO_SUBMIT_SEL))
+        info["global_page_ok"] = wait_text(info["global_body"], 12.0)
+        info["global_notice_seen"] = wait_text("已保存", 5.0)
+
+        # 2) 写一条指定队伍的备忘（用脚本里已导入的真实队伍号）
+        cdp.js(_memo_set_js(MEMO_TEAM_SEL, team_key))
+        cdp.js(_memo_set_js(MEMO_BODY_SEL, info["team_body"]))
+        wait_truthy(submit_enabled_js, 6.0)
+        cdp.js(_memo_click_js(MEMO_SUBMIT_SEL))
+        info["team_group_seen"] = wait_truthy(
+            "(() => { const t = Array.from(document.querySelectorAll('.memo-group-title'))"
+            ".map((el) => (el.textContent || '').trim());"
+            f" return t.includes({json.dumps('队伍 ' + team_key + ' 的备忘')}); }})()",
+            12.0,
+        )
+        # 趁条还在（下一步会删掉它），先把「GET 查得到」的证据取下来
+        try:
+            team_status, _, team_payload, _ = http_json("GET", f"/api/memos?team_key={team_key}")
+        except Exception:  # noqa: BLE001
+            team_status, team_payload = 0, None
+        info["team_api_status"] = team_status
+        team_items = (team_payload or {}).get("items") or []
+        info["team_api_hit"] = next(
+            (it for it in team_items if it.get("body") == info["team_body"]), None
+        )
+
+        # 3) 清空队伍输入：分组应只剩「全局备忘」+「其他队伍的备忘」
+        cdp.js(_memo_set_js(MEMO_TEAM_SEL, ""))
+        time.sleep(0.4)
+        info["cleared_titles"] = group_titles()
+        info["cleared_global"] = "全局备忘" in info["cleared_titles"]
+        info["cleared_others"] = "其他队伍的备忘" in info["cleared_titles"]
+        info["cleared_team_group"] = (f"队伍 {team_key} 的备忘") in info["cleared_titles"]
+
+        # 4) 删除队伍备忘：先拦 window.confirm，再点对应列表项里的「删除」
+        target_testid = cdp.js(
+            "(() => {"
+            " const items = Array.from(document.querySelectorAll('[data-testid^=\"memo-item-\"]'));"
+            f" const hit = items.find((el) => (el.innerText || '').includes({json.dumps(info['team_body'])}));"
+            " return hit ? hit.getAttribute('data-testid') : '';"
+            "})()"
+        )
+        if target_testid:
+            try:
+                info["deleted_id"] = int(str(target_testid).replace("memo-item-", ""))
+            except ValueError:
+                info["deleted_id"] = None
+            item_sel = json.dumps(f'[data-testid="{target_testid}"]')
+            cdp.js(
+                "(() => {"
+                f" const el = document.querySelector({item_sel});"
+                " if (!el) return 'no-item';"
+                " const btn = Array.from(el.querySelectorAll('button'))"
+                "   .find((b) => /删除/.test(b.textContent || ''));"
+                " if (!btn) return 'no-delete-btn';"
+                " window.confirm = () => true;"
+                " btn.click();"
+                " return 'clicked-delete';"
+                "})()"
+            )
+            info["deleted_gone"] = wait_truthy(f"!document.querySelector({item_sel})", 12.0)
+
+        # 5) 失败保留输入：用 CDP 拦断 /api/memos，再点保存
+        cdp.call("Network.enable")
+        cdp.call("Network.setBlockedURLs", {"urls": ["*api/memos*"]})
+        cdp.js(_memo_set_js(MEMO_BODY_SEL, info["fail_body"]))
+        wait_truthy(submit_enabled_js, 6.0)
+        cdp.js(_memo_click_js(MEMO_SUBMIT_SEL))
+        # fetch 被拦断/挂住时前端会走到超时（client.ts DEFAULT_TIMEOUT_MS=20000），
+        # 所以这里给 30s 窗口，并接受前端所有中文失败文案。
+        fail_deadline = time.time() + 30
+        fail_needles = ("请求超时", "网络连接失败", "操作没有成功", "提交失败", "服务器出错")
+        while time.time() < fail_deadline:
+            current = page_text()
+            if any(needle in current for needle in fail_needles):
+                info["fail_error_seen"] = True
+                break
+            time.sleep(0.25)
+        info["fail_error_text"] = str(
+            cdp.js(
+                "(() => { const el = document.querySelector('.error-block');"
+                " return el ? el.innerText : ''; })()"
+            )
+            or ""
+        )[:160]
+        actual_value = cdp.js(
+            "(() => { const t = document.querySelector("
+            + json.dumps(MEMO_BODY_SEL)
+            + "); return t ? t.value : null; })()"
+        )
+        info["fail_actual_value"] = str(actual_value if actual_value is not None else "")
+        info["fail_body_kept"] = info["fail_actual_value"] == info["fail_body"]
+        cdp.call("Network.setBlockedURLs", {"urls": []})
+        cdp.call("Network.disable")
+
+        # 6) 清空内容：保存按钮应回到 disabled
+        cdp.js(_memo_set_js(MEMO_BODY_SEL, ""))
+        info["submit_disabled_after_clear"] = wait_truthy(
+            "(() => { const b = document.querySelector("
+            + json.dumps(MEMO_SUBMIT_SEL)
+            + "); return !!b && !!b.disabled; })()",
+            6.0,
+        )
+        info["final_text"] = page_text()[:300]
+        return info
+    except Exception as exc:  # noqa: BLE001
+        info["note"] = f"{exc.__class__.__name__}: {exc}"
+        return info
+    finally:
+        if ws is not None:
+            ws.close()
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                capture_output=True,
+                check=False,
+            )
+
+
 # ---------------------------------------------------------------- 主流程
 
 
@@ -1127,6 +1418,111 @@ def main() -> int:
                 "frontend/dist 新鲜度",
                 f"dist {time.strftime('%H:%M:%S', time.localtime(dist_mtime))} ≥ src 最新 "
                 f"{time.strftime('%H:%M:%S', time.localtime(newest_src))}，产物是新的",
+            )
+
+        section("H. 备忘录页（/memo 真交互：空态 → 全局 → 队伍 → 分组 → 删除 → 失败保留输入 → 空内容禁用）")
+        st, hd, raw = http("GET", "/memo")
+        memo_html = raw.decode("utf-8", "replace")
+        memo_root = '<div id="root">' in memo_html
+
+        if not browser:
+            for cid, title in [
+                ("B30", "/memo 可打开且显示空态"),
+                ("B31", "写一条全局备忘"),
+                ("B32", "写一条指定队伍的备忘"),
+                ("B33", "清空队伍输入后分组正确"),
+                ("B34", "删除备忘"),
+                ("B35", "POST /api/memos 失败时保留输入"),
+                ("B36", "空内容时保存按钮 disabled"),
+            ]:
+                skip(cid, title, "本项跳过，原因：系统里找不到 Edge/Chrome")
+        else:
+            team_for_memo = "20001"  # B13 已导入的真实队伍
+            memo = cdp_memo_probe(
+                browser, BASE + "/memo", temp_root / "edge-memo-profile", team_for_memo
+            )
+            check(
+                "B30",
+                "/memo 可打开（HTTP 200 + #root），初始显示「还没有任何备忘」空态（不白屏）",
+                st == 200 and memo_root and memo["empty_seen"] and not memo["note"],
+                expect='200 + <div id="root"> + 页面含「还没有任何备忘」',
+                actual=f"status={st} root={memo_root} empty_seen={memo['empty_seen']} "
+                f"initial_text={memo['initial_text'][:120]!r} note={memo['note']}",
+            )
+
+            st, hd, memos, raw = http_json("GET", "/api/memos")
+            memo_items = (memos or {}).get("items") or []
+            global_hit = next((it for it in memo_items if it.get("body") == memo["global_body"]), None)
+            global_ok = bool(global_hit) and global_hit.get("team_key") is None
+            check(
+                "B31",
+                "页面写一条全局备忘 → 列表出现该条，GET /api/memos 落库且 team_key=null",
+                memo["global_page_ok"] and global_ok,
+                expect=f"页面含 {memo['global_body']!r}；GET /api/memos 有同 body 且 team_key=null",
+                actual=f"global_page_ok={memo['global_page_ok']} status={st} hit="
+                f"{json.dumps(global_hit, ensure_ascii=False)[:200] if global_hit else None}",
+                evidence=f"memo id={global_hit.get('id') if global_hit else None} "
+                f"created_by={global_hit.get('created_by') if global_hit else None} "
+                f"notice={'已保存' if memo['global_notice_seen'] else '未出现'}",
+            )
+
+            # 注意：队伍备忘在 probe 第 4 步会被删除，所以 B32 的 API 证据是
+            # probe 在删除前就取好的（team_api_hit），不能在这里重新 GET。
+            team_hit = memo["team_api_hit"]
+            team_ok = bool(team_hit) and str(team_hit.get("team_key")) == team_for_memo
+            check(
+                "B32",
+                f"写一条队伍 {team_for_memo} 的备忘 → 页面出现「队伍 {team_for_memo} 的备忘」分组，"
+                f"GET /api/memos?team_key={team_for_memo} 可查到",
+                memo["team_group_seen"] and team_ok,
+                expect=f"分组标题含「队伍 {team_for_memo} 的备忘」+ GET 查询到该 body 且 team_key={team_for_memo}",
+                actual=f"team_group_seen={memo['team_group_seen']} status={memo['team_api_status']} hit="
+                f"{json.dumps(team_hit, ensure_ascii=False)[:200] if team_hit else None}",
+                evidence=f"memo id={team_hit.get('id') if team_hit else None}",
+            )
+
+            check(
+                "B33",
+                f"清空 memo-team 后显示「全局备忘」+「其他队伍的备忘」，"
+                f"不显示「队伍 {team_for_memo} 的备忘」",
+                memo["cleared_global"] and memo["cleared_others"] and not memo["cleared_team_group"],
+                expect="分组标题含 全局备忘 / 其他队伍的备忘，且不含 队伍 XXX 的备忘",
+                actual=f"titles={memo['cleared_titles']} global={memo['cleared_global']} "
+                f"others={memo['cleared_others']} team_group={memo['cleared_team_group']}",
+            )
+
+            st, hd, after_del, raw = http_json("GET", "/api/memos")
+            del_items = (after_del or {}).get("items") or []
+            deleted_id = memo["deleted_id"]
+            still_there = bool(deleted_id) and any(
+                int(it.get("id") or 0) == deleted_id for it in del_items
+            )
+            check(
+                "B34",
+                "点「删除」（window.confirm 拦截为确认）→ 该条从页面与 GET /api/memos 同时消失",
+                bool(deleted_id) and memo["deleted_gone"] and not still_there,
+                expect="页面 memo-item-<id> 消失 + GET /api/memos 无该 id",
+                actual=f"deleted_id={deleted_id} deleted_gone={memo['deleted_gone']} "
+                f"still_in_api={still_there} api_ids={[it.get('id') for it in del_items][:8]}",
+            )
+
+            check(
+                "B35",
+                "POST /api/memos 被拦断时：输入框内容保留、显示中文错误提示、没有误清空",
+                memo["fail_body_kept"] and memo["fail_error_seen"],
+                expect="textarea 值仍等于失败前输入；页面出现「操作没有成功…请检查网络…」",
+                actual=f"fail_body_kept={memo['fail_body_kept']} fail_error_seen={memo['fail_error_seen']} "
+                f"value={memo['fail_actual_value'][:60]!r}",
+                evidence=f"失败前输入={memo['fail_body']!r}；页面错误块={memo['fail_error_text']!r}",
+            )
+
+            check(
+                "B36",
+                "memo-body 为空时 memo-submit 为 disabled（空内容不能提交）",
+                memo["submit_disabled_empty"] and memo["submit_disabled_after_clear"],
+                expect="初始空态 disabled=true + 清空后 disabled=true",
+                actual=f"initial={memo['submit_disabled_empty']} "
+                f"after_clear={memo['submit_disabled_after_clear']}",
             )
 
     finally:

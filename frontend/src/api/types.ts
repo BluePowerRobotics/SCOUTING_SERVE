@@ -67,6 +67,62 @@ export interface TeamListResponse {
   items?: Team[];
 }
 
+export interface TeamPatchResult {
+  team: Team;
+  updated: string[];
+}
+
+export interface ImportSkipItem {
+  line?: number;
+  reason?: string;
+  [key: string]: unknown;
+}
+
+export interface TeamImportResult {
+  imported?: number;
+  updated?: number;
+  skipped?: ImportSkipItem[];
+  total_rows?: number;
+  [key: string]: unknown;
+}
+
+export interface MatchImportResult {
+  imported?: number;
+  updated?: number;
+  skipped?: ImportSkipItem[];
+  warnings?: string[];
+  total_rows?: number;
+  [key: string]: unknown;
+}
+
+export interface BackupResult {
+  ok?: boolean;
+  backup_dir?: string;
+  db_path?: string;
+  uploads_tar?: string;
+  db_bytes?: number;
+  uploads_bytes?: number;
+  verified?: boolean;
+  response_count?: number;
+  pruned_dirs?: string[];
+  [key: string]: unknown;
+}
+
+export interface ReloadConfigResult {
+  ok?: boolean;
+  config_ver?: string;
+  /** 后端当前返回 forms_count/members_count；forms/members 是任务书里的旧形状，兼容两者。 */
+  forms_count?: number;
+  members_count?: number;
+  forms?: number;
+  members?: number;
+  form_types?: string[];
+  schema_ver?: number;
+  reloaded_at?: string;
+  errors?: string[];
+  [key: string]: unknown;
+}
+
 export interface SubmitResponse {
   id: number;
   created_at?: string;
@@ -91,6 +147,68 @@ export interface ImageUploadResult {
     bytes?: number;
   }>;
   remaining_slots?: number;
+}
+
+/* ------------------------------------------------------------------ */
+/* 战术简报（GET /api/report/tactic）                                   */
+/* ------------------------------------------------------------------ */
+
+export interface TacticImageItem {
+  rel_path: string;
+  thumb_rel_path?: string | null;
+  width?: number | null;
+  height?: number | null;
+}
+
+export interface TacticCapabilities {
+  avg_score?: number | null;
+  avg_score_n?: number | null;
+  can_shoot_large_rate?: number | null;
+  can_shoot_large_sample_n?: number | null;
+  avg_defense?: number | null;
+  record_count?: number | null;
+}
+
+export interface TacticConflict {
+  field: string;
+  values: unknown[];
+  submitters?: string[];
+}
+
+export interface TacticPath {
+  match_label?: string | null;
+  points: NormPoint[];
+  submitter?: string | null;
+}
+
+export interface TacticOpponent {
+  team_key: string;
+  team_name?: string | null;
+  images?: string[];
+  image_items?: TacticImageItem[];
+  capabilities?: TacticCapabilities;
+  paths?: { on_field?: TacticPath[] };
+  conflicts?: TacticConflict[];
+  profile?: Record<string, unknown>;
+}
+
+export interface TacticNextMatch {
+  match_label?: string | null;
+  match_no?: number | null;
+  scheduled_at?: string | null;
+  red_1?: string | null;
+  red_2?: string | null;
+  blue_1?: string | null;
+  blue_2?: string | null;
+  opponents?: string[];
+  [key: string]: unknown;
+}
+
+export interface TacticReport {
+  next_match: TacticNextMatch | null;
+  opponents?: TacticOpponent[];
+  note?: string;
+  [key: string]: unknown;
 }
 
 export interface ReportRow {

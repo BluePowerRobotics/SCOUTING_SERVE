@@ -1,0 +1,619 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { getForms, getTacticReport } from '../api/client';
+import type {
+  FieldDef,
+  FormsResponse,
+  NormPoint,
+  TacticConflict,
+  TacticImageItem,
+  TacticNextMatch,
+  TacticOpponent,
+  TacticPath,
+  TacticReport,
+} from '../api/types';
+import { PageShell } from '../components/PageShell';
+import { ErrorBlock, LoadingBlock } from '../components/StateBlocks';
+import { toUserMessage } from '../lib/fields';
+
+const FIELD_IMAGE_URL = `${import.meta.env.BASE_URL}field.png`;
+const PATH_COLORS = ['#0b57d0', '#c026d3', '#059669', '#d97706', '#7c3aed'];
+
+/* ------------------------------------------------------------------ */
+/* 展示辅助                                                            */
+/* ------------------------------------------------------------------ */
+
+function formatNumber(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '暂无数据';
+  return Number.isInteger(value) ? String(value) : String(Math.round(value * 10) / 10);
+}
+
+function formatPercent(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '暂无数据';
+  return `${Math.round(value * 100)}%`;
+}
+
+function formatCount(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '0';
+  return String(value);
+}
+
+function formatSample(value: number | null | undefined): string {
+  return `n=${formatCount(value)}`;
+}
+
+function formatScheduled(value: string | null | undefined): string {
+  if (!value) return '';
+  const isoTime = value.match(/T(\d{2}:\d{2})/);
+  if (isoTime) return isoTime[1];
+  const looseTime = value.match(/(\d{2}:\d{2})/);
+  return looseTime ? looseTime[1] : value;
+}
+
+function formatUpdatedAt(date: Date | null): string {
+  if (!date) return '';
+  return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+}
+
+function assetUrl(path: string | null | undefined): string {
+  if (!path) return '';
+  const trimmed = path.trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('data:') || trimmed.startsWith('/')) {
+    return trimmed;
+  }
+  return `/${trimmed.replace(/^\.?\//, '')}`;
+}
+
+function displayMatchLabel(match: TacticNextMatch): string {
+  if (match.match_label && match.match_label.trim()) return match.match_label.trim();
+  if (match.match_no !== null && match.match_no !== undefined) return `第 ${match.match_no} 场`;
+  return '待定场次';
+}
+
+function sanitizePoints(points: unknown): NormPoint[] {
+  if (!Array.isArray(points)) return [];
+  const clean: NormPoint[] = [];
+  for (const item of points) {
+    if (!Array.isArray(item) || item.length < 2) continue;
+    const x = Number(item[0]);
+    const y = Number(item[1]);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    clean.push([Math.min(1, Math.max(0, x)), Math.min(1, Math.max(0, y))]);
+  }
+  return clean;
+}
+
+function buildFieldMap(forms: FormsResponse | null): Map<string, FieldDef> {
+  const map = new Map<string, FieldDef>();
+  const allForms = forms?.forms ?? {};
+  for (const form of Object.values(allForms)) {
+    for (const field of form?.fields ?? []) {
+      if (!field?.key) continue;
+      if (!map.has(field.key)) map.set(field.key, field);
+    }
+  }
+  return map;
+}
+
+function fieldLabel(fieldMap: Map<string, FieldDef>, key: string): string {
+  return fieldMap.get(key)?.label || key;
+}
+
+function optionLabel(field: FieldDef | undefined, value: string): string {
+  return field?.options?.find((option) => option.key === value)?.label ?? value;
+}
+
+function formatProfileValue(
+  key: string,
+  value: unknown,
+  fieldMap: Map<string, FieldDef>,
+): string {
+  if (value === null) return '—';
+  if (typeof value === 'boolean') return value ? '是' : '否';
+  if (typeof value === 'number') return Number.isFinite(value) ? formatNumber(value) : '—';
+  if (typeof value === 'string') {
+    if (!value.trim()) return '—';
+    return optionLabel(fieldMap.get(key), value);
+  }
+  if (Array.isArray(value)) {
+    if (value.length === 0) return '—';
+    return value.map((item) => formatProfileValue(key, item, fieldMap)).join(' / ');
+  }
+  if (typeof value === 'object') {
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return '—';
+    }
+  }
+  return String(value);
+}
+
+function formatConflictValue(value: unknown): string {
+  if (value === null || value === undefined) return '—';
+  if (typeof value === 'boolean') return value ? '是' : '否';
+  if (typeof value === 'number') return Number.isFinite(value) ? formatNumber(value) : '—';
+  if (typeof value === 'string') return value.trim() || '—';
+  if (Array.isArray(value)) {
+    return value.length ? value.map((item) => formatConflictValue(item)).join(' / ') : '—';
+  }
+  if (typeof value === 'object') {
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return '—';
+    }
+  }
+  return String(value);
+}
+
+/* ------------------------------------------------------------------ */
+/* 页面                                                                */
+/* ------------------------------------------------------------------ */
+
+export function TacticPage() {
+  const [data, setData] = useState<TacticReport | null>(null);
+  const [forms, setForms] = useState<FormsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [stale, setStale] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+  const [nonce, setNonce] = useState(0);
+  const [preview, setPreview] = useState<{ src: string; alt: string } | null>(null);
+  const hasData = useRef(false);
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setError(null);
+
+    Promise.allSettled([getTacticReport(), getForms()]).then(([tacticResult, formsResult]) => {
+      if (!alive) return;
+      if (tacticResult.status === 'fulfilled') {
+        setData(tacticResult.value);
+        hasData.current = true;
+        setStale(false);
+        setUpdatedAt(new Date());
+      } else if (hasData.current) {
+        setStale(true);
+      } else {
+        setError(toUserMessage(tacticResult.reason));
+      }
+      if (formsResult.status === 'fulfilled') {
+        setForms(formsResult.value);
+      }
+    }).finally(() => {
+      if (alive) setLoading(false);
+    });
+
+    return () => {
+      alive = false;
+    };
+  }, [nonce]);
+
+  // 比赛日数据随时在变：页面可见时每 30 秒自动拉一次，另有右上角手动刷新。
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === 'visible') setNonce((value) => value + 1);
+    };
+    const timer = window.setInterval(refresh, 30000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!preview) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPreview(null);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [preview]);
+
+  const reload = useCallback(() => setNonce((value) => value + 1), []);
+  const fieldMap = useMemo(() => buildFieldMap(forms), [forms]);
+  const match = data?.next_match ?? null;
+  const opponents = useMemo(
+    () => (Array.isArray(data?.opponents) ? data.opponents : []),
+    [data],
+  );
+
+  const actions = (
+    <div className="tactic-topbar-actions">
+      <button
+        type="button"
+        className="btn btn-secondary btn-small"
+        onClick={reload}
+        disabled={loading}
+        data-testid="tactic-refresh"
+      >
+        {loading ? '刷新中…' : '刷新'}
+      </button>
+      <Link className="icon-btn" to="/" aria-label="回首页">
+        ⌂
+      </Link>
+    </div>
+  );
+
+  return (
+    <PageShell
+      title="战术简报"
+      subtitle={`下一场对手情报 · 比赛日实时${updatedAt ? ` · 更新于 ${formatUpdatedAt(updatedAt)}` : ''}`}
+      actions={actions}
+    >
+      {stale ? (
+        <div className="banner banner-warn" role="status">
+          刷新失败，下面显示的是上次数据；网络恢复后点右上角「刷新」。
+        </div>
+      ) : null}
+
+      {!data && loading ? <LoadingBlock text="正在读取下一场情报…" /> : null}
+
+      {!data && !loading && error ? <ErrorBlock message={error} onRetry={reload} /> : null}
+
+      {!data && !loading && !error ? (
+        <div className="empty-block">暂时没有读到战术数据，请点右上角「刷新」。</div>
+      ) : null}
+
+      {data ? (
+        match ? (
+          <>
+            <MatchSummary match={match} opponents={opponents} />
+
+            {opponents.length ? (
+              <section className="tactic-opponents" aria-labelledby="tactic-opponents-title">
+                <div className="tactic-section-head">
+                  <h2 id="tactic-opponents-title">对手情报</h2>
+                  <span className="tactic-section-count">{opponents.length} 队</span>
+                </div>
+                <div className="tactic-opponent-grid" data-testid="tactic-opponents">
+                  {opponents.map((opponent) => (
+                    <OpponentCard
+                      key={opponent.team_key}
+                      opponent={opponent}
+                      fieldMap={fieldMap}
+                      onPreview={(src, alt) => setPreview({ src, alt })}
+                    />
+                  ))}
+                </div>
+              </section>
+            ) : (
+              <div className="empty-block">
+                下一场对手资料还没入库。先填一张场上观察，或去{' '}
+                <Link to="/admin">/admin</Link> 检查队伍和赛程。
+              </div>
+            )}
+
+            <p className="tactic-footnote">
+              数据来自全队观察记录，样本少时数字仅供参考。照片只拍机器人，不要拍到人。
+            </p>
+          </>
+        ) : (
+          <section className="card tactic-empty" data-testid="tactic-empty">
+            <h2>还没有找到下一场</h2>
+            <p className="tactic-empty-note">
+              {data.note?.trim() || '没有找到我方的下一场比赛。'}
+            </p>
+            <p className="tactic-empty-help">
+              去 <Link to="/admin">/admin</Link> 导入赛程，或检查我方队号；设置好后回本页点「刷新」。
+            </p>
+          </section>
+        )
+      ) : null}
+
+      {preview ? (
+        <div
+          className="tactic-lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label="查看大图"
+          onClick={() => setPreview(null)}
+        >
+          <button
+            type="button"
+            className="tactic-lightbox-close"
+            onClick={(event) => {
+              event.stopPropagation();
+              setPreview(null);
+            }}
+            aria-label="关闭大图"
+          >
+            关闭
+          </button>
+          <img
+            src={preview.src}
+            alt={preview.alt}
+            onClick={(event) => event.stopPropagation()}
+          />
+        </div>
+      ) : null}
+    </PageShell>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 下一场：红蓝方                                                      */
+/* ------------------------------------------------------------------ */
+
+function MatchSummary({
+  match,
+  opponents,
+}: {
+  match: TacticNextMatch;
+  opponents: TacticOpponent[];
+}) {
+  const teamNames = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const opponent of opponents) {
+      if (opponent.team_key && opponent.team_name) map.set(opponent.team_key, opponent.team_name);
+    }
+    return map;
+  }, [opponents]);
+
+  const opponentKeys = useMemo(() => {
+    const declared = Array.isArray(match.opponents) ? match.opponents : [];
+    return new Set(declared.length ? declared : opponents.map((opponent) => opponent.team_key));
+  }, [match.opponents, opponents]);
+
+  const slots = [
+    { side: '红方', label: '红 1', key: match.red_1 },
+    { side: '红方', label: '红 2', key: match.red_2 },
+    { side: '蓝方', label: '蓝 1', key: match.blue_1 },
+    { side: '蓝方', label: '蓝 2', key: match.blue_2 },
+  ].filter((slot) => Boolean(slot.key));
+
+  const ownKeys = Array.from(
+    new Set(
+      slots
+        .map((slot) => slot.key)
+        .filter((key): key is string => typeof key === 'string' && key.length > 0 && !opponentKeys.has(key)),
+    ),
+  );
+  const time = formatScheduled(match.scheduled_at);
+  const label = displayMatchLabel(match);
+
+  return (
+    <section className="card tactic-match" data-testid="tactic-match">
+      <p className="tactic-match-eyebrow">NEXT MATCH · 下一场</p>
+      <p className="tactic-match-line" data-testid="tactic-match-line">
+        下一场：{label}
+        {time ? ` · ${time}` : ''}
+        {ownKeys.length ? ` · 我方 ${ownKeys.join(' / ')}` : ''}
+      </p>
+
+      <div className="tactic-sides">
+        {(['红方', '蓝方'] as const).map((side) => {
+          const sideSlots = slots.filter((slot) => slot.side === side);
+          return (
+            <div className={`tactic-side tactic-side-${side === '红方' ? 'red' : 'blue'}`} key={side}>
+              <h2>{side}</h2>
+              {sideSlots.length ? (
+                sideSlots.map((slot) => {
+                  const key = slot.key as string;
+                  const name = teamNames.get(key);
+                  const isOwn = ownKeys.includes(key);
+                  return (
+                    <div className={`tactic-slot${isOwn ? ' is-own' : ''}`} key={slot.label}>
+                      <span className="tactic-slot-label">{slot.label}</span>
+                      <span className="tactic-slot-name">{name || key}</span>
+                      {name ? <span className="tactic-slot-key">{key}</span> : null}
+                      {isOwn ? <span className="tactic-own-badge">我方</span> : null}
+                    </div>
+                  );
+                })
+              ) : (
+                <p className="tactic-slot-empty">空位</p>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 对手卡片                                                            */
+/* ------------------------------------------------------------------ */
+
+function OpponentCard({
+  opponent,
+  fieldMap,
+  onPreview,
+}: {
+  opponent: TacticOpponent;
+  fieldMap: Map<string, FieldDef>;
+  onPreview: (src: string, alt: string) => void;
+}) {
+  const capabilities = opponent.capabilities ?? {};
+  const profileEntries = Object.entries(opponent.profile ?? {}).filter(
+    ([, value]) => value !== undefined,
+  );
+  const conflicts = Array.isArray(opponent.conflicts) ? opponent.conflicts : [];
+  const paths = Array.isArray(opponent.paths?.on_field) ? opponent.paths.on_field : [];
+  const photos: TacticImageItem[] = Array.isArray(opponent.image_items) && opponent.image_items.length
+    ? opponent.image_items
+    : (Array.isArray(opponent.images) ? opponent.images : []).map((relPath) => ({ rel_path: relPath }));
+
+  const teamName = opponent.team_name?.trim() || '';
+
+  return (
+    <article className="card tactic-card" data-testid={`tactic-opponent-${opponent.team_key}`}>
+      <header className="tactic-card-head">
+        <div>
+          <h3>{teamName || opponent.team_key}</h3>
+          {teamName ? <p className="tactic-card-key">队号 {opponent.team_key}</p> : null}
+        </div>
+        {teamName ? <span className="tactic-card-tag">对手</span> : null}
+      </header>
+
+      <dl className="tactic-stats">
+        <div className="tactic-stat">
+          <dt>场均得分</dt>
+          <dd>{formatNumber(capabilities.avg_score)}</dd>
+          <small>{formatSample(capabilities.avg_score_n)}</small>
+        </div>
+        <div className="tactic-stat">
+          <dt>大球命中率</dt>
+          <dd>{formatPercent(capabilities.can_shoot_large_rate)}</dd>
+          <small>{formatSample(capabilities.can_shoot_large_sample_n)}</small>
+        </div>
+        <div className="tactic-stat">
+          <dt>防守评分</dt>
+          <dd>{formatNumber(capabilities.avg_defense)}</dd>
+          <small>满分 10</small>
+        </div>
+        <div className="tactic-stat">
+          <dt>记录数</dt>
+          <dd>{formatCount(capabilities.record_count)}</dd>
+          <small>场观察</small>
+        </div>
+      </dl>
+
+      <section className="tactic-block" aria-labelledby={`profile-${opponent.team_key}`}>
+        <h4 id={`profile-${opponent.team_key}`}>场下档案</h4>
+        {profileEntries.length ? (
+          <dl className="tactic-profile">
+            {profileEntries.map(([key, value]) => (
+              <div className="tactic-profile-row" key={key}>
+                <dt>{fieldLabel(fieldMap, key)}</dt>
+                <dd>{formatProfileValue(key, value, fieldMap)}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : (
+          <p className="tactic-muted">还没有场下档案（off_field）记录。</p>
+        )}
+      </section>
+
+      {conflicts.length ? (
+        <div className="tactic-conflict" role="alert">
+          {conflicts.map((conflict, index) => (
+            <p key={`${conflict.field}-${index}`}>
+              多人填写不一致：{fieldLabel(fieldMap, conflict.field)} ={' '}
+              {formatConflictValues(conflict)}
+            </p>
+          ))}
+        </div>
+      ) : null}
+
+      {photos.length ? (
+        <section className="tactic-block" aria-labelledby={`photos-${opponent.team_key}`}>
+          <h4 id={`photos-${opponent.team_key}`}>现场照片</h4>
+          <div className="tactic-photos">
+            {photos.slice(0, 6).map((photo, index) => {
+              const thumb = assetUrl(photo.thumb_rel_path || photo.rel_path);
+              const full = assetUrl(photo.rel_path || photo.thumb_rel_path);
+              if (!thumb || !full) return null;
+              const alt = `${teamName || opponent.team_key} 照片 ${index + 1}`;
+              return (
+                <button
+                  type="button"
+                  className="tactic-photo"
+                  key={`${full}-${index}`}
+                  onClick={() => onPreview(full, alt)}
+                  aria-label={`查看${alt}大图`}
+                >
+                  <img src={thumb} alt={alt} loading="lazy" />
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
+
+      <section className="tactic-block" aria-labelledby={`paths-${opponent.team_key}`}>
+        <h4 id={`paths-${opponent.team_key}`}>典型路径</h4>
+        {paths.length ? (
+          <div className="tactic-paths">
+            {paths.map((path, index) => (
+              <PathSketch path={path} index={index} key={`${path.match_label ?? 'path'}-${index}`} />
+            ))}
+          </div>
+        ) : (
+          <p className="tactic-muted">还没有路径记录。</p>
+        )}
+      </section>
+    </article>
+  );
+}
+
+function formatConflictValues(conflict: TacticConflict): string {
+  const values = Array.isArray(conflict.values) ? conflict.values : [];
+  return values.length ? values.map((value) => formatConflictValue(value)).join(' / ') : '—';
+}
+
+/* ------------------------------------------------------------------ */
+/* 只读路径图                                                          */
+/* ------------------------------------------------------------------ */
+
+function PathSketch({ path, index }: { path: TacticPath; index: number }) {
+  const points = sanitizePoints(path.points);
+  const color = PATH_COLORS[index % PATH_COLORS.length];
+  const polyline = points.map(([x, y]) => `${x * 100},${y * 100}`).join(' ');
+  const matchLabel = path.match_label?.trim() || '未标场次';
+
+  return (
+    <figure className="tactic-path">
+      <div className="tactic-path-canvas">
+        <svg
+          viewBox="0 0 100 100"
+          preserveAspectRatio="none"
+          role="img"
+          aria-label={`${matchLabel} 的典型路径`}
+        >
+          <image
+            href={FIELD_IMAGE_URL}
+            x="0"
+            y="0"
+            width="100"
+            height="100"
+            preserveAspectRatio="none"
+          />
+          {points.length > 1 ? (
+            <>
+              <polyline
+                points={polyline}
+                fill="none"
+                stroke="rgba(255,255,255,0.92)"
+                strokeWidth="4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
+              />
+              <polyline
+                points={polyline}
+                fill="none"
+                stroke={color}
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
+              />
+            </>
+          ) : null}
+          {points.map(([x, y], pointIndex) => (
+            <circle
+              key={pointIndex}
+              cx={x * 100}
+              cy={y * 100}
+              r="1.1"
+              fill="#fff"
+              stroke={color}
+              strokeWidth="1.6"
+              vectorEffect="non-scaling-stroke"
+            />
+          ))}
+        </svg>
+      </div>
+      <figcaption>
+        <strong>{matchLabel}</strong>
+        {path.submitter ? <span> · 由 {path.submitter} 记录</span> : null}
+      </figcaption>
+    </figure>
+  );
+}

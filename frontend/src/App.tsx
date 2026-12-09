@@ -1,10 +1,12 @@
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { OfflineBanner } from './components/OfflineBanner';
+import { AdminPage } from './pages/AdminPage';
 import { FormPage, type FormType } from './pages/FormPage';
 import { HomePage } from './pages/HomePage';
 import { NotFoundPage, PlaceholderPage } from './pages/NotFoundPage';
 import { ReportPage } from './pages/ReportPage';
+import { TacticPage } from './pages/TacticPage';
 import { TeamsPage } from './pages/TeamsPage';
 import { MemberProvider } from './state/member';
 
@@ -23,6 +25,7 @@ export function App() {
             <Route path="/form/off-field" element={<FormPage formType="off_field" />} />
             <Route path="/form/direct" element={<FormPage formType="direct" />} />
             <Route path="/report" element={<ReportPage />} />
+            <Route path="/tactic" element={<TacticPage />} />
             <Route path="/teams" element={<TeamsPage />} />
             <Route
               path="/memo"
@@ -33,15 +36,7 @@ export function App() {
                 />
               }
             />
-            <Route
-              path="/admin"
-              element={
-                <PlaceholderPage
-                  title="后台"
-                  note="CSV 导入、队伍信息编辑等后台功能本期测试版还没有做。"
-                />
-              }
-            />
+            <Route path="/admin" element={<AdminPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
         </ErrorBoundary>

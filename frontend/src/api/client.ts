@@ -1,14 +1,21 @@
 import type {
+  BackupResult,
   FormsResponse,
   HealthResponse,
   ImageUploadResult,
+  MatchImportResult,
   PatchResponse,
+  ReloadConfigResult,
   ReportOverview,
   ResponsesList,
   ResponsesQuery,
   SubmitPayload,
   SubmitResponse,
+  TacticReport,
+  Team,
+  TeamImportResult,
   TeamListResponse,
+  TeamPatchResult,
 } from './types';
 
 /**
@@ -24,16 +31,24 @@ export class ApiError extends Error {
   readonly code: string;
   readonly status: number;
   readonly field?: string;
+  /** 错误响应里除 error 之外的附加字段（例如配置重载失败的 errors 明细） */
+  readonly details?: Record<string, unknown>;
 
   constructor(
     message: string,
-    options: { code?: string; status?: number; field?: string } = {},
+    options: {
+      code?: string;
+      status?: number;
+      field?: string;
+      details?: Record<string, unknown>;
+    } = {},
   ) {
     super(message);
     this.name = 'ApiError';
     this.code = options.code ?? 'UNKNOWN';
     this.status = options.status ?? 0;
     this.field = options.field;
+    this.details = options.details;
   }
 }
 
@@ -69,9 +84,19 @@ function messageFromBody(body: unknown, status: number): ApiError {
       const field = typeof e.field === 'string' ? e.field : undefined;
       const serverMessage =
         typeof e.message === 'string' && hasChinese(e.message) ? e.message : '';
+      // 契约错误体允许在顶层附带额外明细（如 CONFIG_INVALID 的 errors 数组）
+      const details: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(maybe)) {
+        if (key !== 'error') details[key] = value;
+      }
       return new ApiError(
         serverMessage || CODE_MESSAGES[code] || `提交失败（${status}），请稍后重试。`,
-        { code, status, field },
+        {
+          code,
+          status,
+          field,
+          details: Object.keys(details).length > 0 ? details : undefined,
+        },
       );
     }
     // FastAPI 默认的 422 形状：{ detail: [...] } —— 不展示英文细节
@@ -108,7 +133,12 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   try {
     response = await fetch(`${API_BASE}${path}`, {
       method: options.method ?? 'GET',
-      headers: options.formData ? undefined : { Accept: 'application/json' },
+      headers: options.formData
+        ? undefined
+        : {
+            Accept: 'application/json',
+            ...(options.body === undefined ? {} : { 'Content-Type': 'application/json' }),
+          },
       body: options.formData ?? (options.body === undefined ? undefined : JSON.stringify(options.body)),
       signal: controller.signal,
       // 同源；不带 credentials，不需要 cookie
@@ -227,6 +257,38 @@ export function getTeams(q?: string, limit = 500): Promise<TeamListResponse> {
   return request<TeamListResponse>(`/teams${buildQuery({ q, limit })}`);
 }
 
+export function patchTeam(
+  teamKey: string,
+  patch: Partial<
+    Pick<Team, 'team_name' | 'city' | 'organization' | 'note' | 'is_ally' | 'is_rival'>
+  >,
+): Promise<TeamPatchResult> {
+  return request<TeamPatchResult>(`/teams/${encodeURIComponent(teamKey)}`, {
+    method: 'PATCH',
+    body: patch,
+  });
+}
+
+export function importTeamsCsv(file: File): Promise<TeamImportResult> {
+  const form = new FormData();
+  form.append('file', file, file.name);
+  return request<TeamImportResult>('/teams/import', {
+    method: 'POST',
+    formData: form,
+    timeoutMs: 60000,
+  });
+}
+
+export function importMatchesCsv(file: File): Promise<MatchImportResult> {
+  const form = new FormData();
+  form.append('file', file, file.name);
+  return request<MatchImportResult>('/matches/import', {
+    method: 'POST',
+    formData: form,
+    timeoutMs: 60000,
+  });
+}
+
 /** 赛程没导入时这里会失败，调用方必须静默降级为手输（D-017 / D-091）。 */
 export async function getMatchLabels(): Promise<string[]> {
   const raw = await request<unknown>('/matches', { timeoutMs: 8000 });
@@ -296,5 +358,28 @@ export function getReportOverview(signal?: AbortSignal): Promise<ReportOverview>
   return request<ReportOverview>('/report/overview', { signal, timeoutMs: 15000 });
 }
 
+/** 下一场对手情报（契约 §6 战术板）；没有我方下一场时 next_match 为 null。 */
+export function getTacticReport(signal?: AbortSignal): Promise<TacticReport> {
+  return request<TacticReport>('/report/tactic', { signal, timeoutMs: 15000 });
+}
+
 /** CSV 直接由浏览器下载，不经过 fetch（避免大响应进内存） */
 export const CSV_EXPORT_URL = `${API_BASE}/export/responses.csv`;
+
+/* ------------------------------------------------------------------ */
+/* 后台维护                                                            */
+/* ------------------------------------------------------------------ */
+
+export function backupNow(): Promise<BackupResult> {
+  return request<BackupResult>('/admin/backup', {
+    method: 'POST',
+    timeoutMs: 180000,
+  });
+}
+
+export function reloadConfig(): Promise<ReloadConfigResult> {
+  return request<ReloadConfigResult>('/admin/reload-config', {
+    method: 'POST',
+    timeoutMs: 30000,
+  });
+}

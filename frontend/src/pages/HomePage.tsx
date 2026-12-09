@@ -181,6 +181,13 @@ export function HomePage() {
         </nav>
 
         <nav className="home-links" aria-label="其它入口">
+          <Link className="home-link" to="/tactic" data-testid="nav-tactic">
+            <span aria-hidden="true">🎯</span>
+            <span>
+              <strong>战术简报</strong>
+              <small>下一场打谁 · 对手能力与路径</small>
+            </span>
+          </Link>
           <Link className="home-link" to="/report">
             <span aria-hidden="true">📊</span>
             <span>
@@ -193,6 +200,13 @@ export function HomePage() {
             <span>
               <strong>队伍列表</strong>
               <small>队号 / 队名 / 我方与对手</small>
+            </span>
+          </Link>
+          <Link className="home-link" to="/admin">
+            <span aria-hidden="true">🛠</span>
+            <span>
+              <strong>后台维护</strong>
+              <small>导入队伍/赛程 · 标记 · 备份</small>
             </span>
           </Link>
         </nav>

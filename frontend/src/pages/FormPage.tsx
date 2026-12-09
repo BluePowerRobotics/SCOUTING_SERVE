@@ -36,6 +36,14 @@ import {
   toUserMessage,
   visibleFields,
 } from '../lib/fields';
+import {
+  clearDraft,
+  formatDraftTime,
+  loadDraft,
+  makeDraftKey,
+  saveDraft,
+  type LoadedDraft,
+} from '../lib/draft';
 
 export type FormType = 'on_field' | 'off_field' | 'direct';
 
@@ -60,6 +68,38 @@ function saveLastMatchLabel(label: string) {
     window.localStorage.setItem(MATCH_LABEL_STORAGE, label);
   } catch {
     // 忽略：localStorage 不可用时不影响提交
+  }
+}
+
+const LAST_TEAM_PREFIX = 'scouting.last_team.v1';
+
+function lastTeamStorageKey(formType: FormType, member: string): string {
+  return `${LAST_TEAM_PREFIX}:${formType}:${member.trim()}`;
+}
+
+/**
+ * 刷新后草稿 key 里的队号必须还在，否则恢复时根本找不到对应草稿。
+ * 因此记住当前这张表最后一次选的队（按 表单+填表人 隔离）。
+ */
+function readLastTeam(formType: FormType, member: string): string {
+  if (!member.trim()) return '';
+  try {
+    const stored = window.localStorage.getItem(lastTeamStorageKey(formType, member)) ?? '';
+    return /^\d{4,5}$/.test(stored) ? stored : '';
+  } catch {
+    return '';
+  }
+}
+
+function saveLastTeam(formType: FormType, member: string, teamKey: string) {
+  if (!member.trim()) return;
+  try {
+    const storageKey = lastTeamStorageKey(formType, member);
+    const trimmed = teamKey.trim();
+    if (/^\d{4,5}$/.test(trimmed)) window.localStorage.setItem(storageKey, trimmed);
+    else if (!trimmed) window.localStorage.removeItem(storageKey);
+  } catch {
+    // 忽略：localStorage 不可用不影响填表
   }
 }
 
@@ -107,8 +147,13 @@ export function FormPage({ formType }: FormPageProps) {
   const [formError, setFormError] = useState('');
   const [values, setValues] = useState<FormValues>({});
   const [images, setImages] = useState<FormImages>({});
-  const [teamKey, setTeamKey] = useState('');
+  const [teamKey, setTeamKey] = useState(() => readLastTeam(formType, member));
   const [matchLabel, setMatchLabel] = useState(readLastMatchLabel);
+
+  // 草稿：只有用户真的改过题才自动存，服务器回填的旧档案不算「未提交草稿」
+  const [dirty, setDirty] = useState(false);
+  const [draftNotice, setDraftNotice] = useState<LoadedDraft | null>(null);
+  const draftRestoredRef = useRef('');
   const [matchLabels, setMatchLabels] = useState<string[]>([]);
 
   const [teams, setTeams] = useState<Team[]>([]);
@@ -139,6 +184,13 @@ export function FormPage({ formType }: FormPageProps) {
   const coreFields = useMemo(() => fields.filter((field) => field.core === true), [fields]);
   const moreFields = useMemo(() => fields.filter((field) => field.core !== true), [fields]);
   const hasCore = coreFields.length > 0;
+  const draftKey = useMemo(
+    () =>
+      member.trim() && /^\d{4,5}$/.test(teamKey.trim())
+        ? makeDraftKey(formType, teamKey, member)
+        : '',
+    [formType, teamKey, member],
+  );
 
   /* ---------------- 队伍名单（加载失败退化为手输） ---------------- */
   useEffect(() => {
@@ -189,6 +241,8 @@ export function FormPage({ formType }: FormPageProps) {
       setPrefillState('idle');
       return;
     }
+    // 等表单配置加载完再读旧档案；否则 fields=[] 会把本地草稿误判为空并删掉
+    if (fields.length === 0) return;
     const seq = ++prefillSeq.current;
     setPrefillState('loading');
     setEditingId(null);
@@ -203,12 +257,18 @@ export function FormPage({ formType }: FormPageProps) {
         const item = pickLatest(items);
         const payload = item?.payload;
         if (item && payload && typeof payload === 'object') {
-          setValues(payloadToValues(fields, payload));
+          // 本地未提交草稿比服务器旧档案更新：优先用它，但仍沿用旧记录的 id（提交走 PATCH）
+          const localDraft = loadDraft(formType, teamKey, member, fields);
+          setValues(localDraft ? localDraft.values : payloadToValues(fields, payload));
           setEditingId(typeof item.id === 'number' ? item.id : null);
-          setPrefillInfo({
-            submitter: String(item.submitter ?? item.submitter_name ?? '队友'),
-            at: String(item.updated_at ?? item.created_at ?? ''),
-          });
+          if (localDraft) {
+            setPrefillInfo(null);
+          } else {
+            setPrefillInfo({
+              submitter: String(item.submitter ?? item.submitter_name ?? '队友'),
+              at: String(item.updated_at ?? item.created_at ?? ''),
+            });
+          }
           setPrefillState('loaded');
         } else {
           setEditingId(null);
@@ -223,16 +283,57 @@ export function FormPage({ formType }: FormPageProps) {
         setPrefillInfo(null);
         setPrefillState('error');
       });
-  }, [formType, teamKey, fields]);
+  }, [formType, teamKey, fields, member]);
 
   useEffect(() => {
     return () => window.clearInterval(cooldownTimer.current);
   }, []);
 
-  // 换一张表单（含从首页再次进场）时折叠区必须回到收起，避免误以为上次展开=都填了
+  // 换一张表单（含从首页再次进场）时：折叠区回到收起、队号取回该表最后一次选择、草稿状态清空
   useEffect(() => {
     setMoreOpen(false);
+    setTeamKey(readLastTeam(formType, member));
+    setValues({});
+    setImages({});
+    setEditingId(null);
+    setPrefillInfo(null);
+    setPrefillState('idle');
+    setDraftNotice(null);
+    setDirty(false);
+    draftRestoredRef.current = '';
   }, [formType]);
+
+  /* ---------------- 本地草稿：恢复 ---------------- */
+  useEffect(() => {
+    if (!formDef || fields.length === 0 || !draftKey || success) {
+      if (!draftKey || success) setDraftNotice(null);
+      return;
+    }
+    // 同一个 key 只在本次进入时恢复一次；用户点「继续填写」后不再弹
+    if (draftRestoredRef.current === draftKey) return;
+    draftRestoredRef.current = draftKey;
+
+    const draft = loadDraft(formType, teamKey, member, fields);
+    if (!draft) {
+      setDraftNotice(null);
+      return;
+    }
+    setValues(draft.values);
+    setDirty(false);
+    setFormError('');
+    if (draft.matchLabel) setMatchLabel(draft.matchLabel);
+    setDraftNotice(draft);
+  }, [formDef, fields, draftKey, formType, teamKey, member, success]);
+
+  /* ---------------- 本地草稿：防抖 800ms 自动保存 ---------------- */
+  useEffect(() => {
+    if (!formDef || fields.length === 0 || !draftKey || success || !dirty) return;
+    const timer = window.setTimeout(() => {
+      const saved = saveDraft(formType, teamKey, member, fields, values, matchLabel);
+      if (saved) setDirty(false);
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [draftKey, dirty, fields, formDef, formType, matchLabel, member, success, teamKey, values]);
 
   const startCooldown = useCallback(() => {
     setCooldown(8);
@@ -255,6 +356,7 @@ export function FormPage({ formType }: FormPageProps) {
       else next[key] = value;
       return next;
     });
+    setDirty(true);
   }, []);
 
   const setFieldImages = useCallback((key: string, files: File[]) => {
@@ -334,6 +436,57 @@ export function FormPage({ formType }: FormPageProps) {
     }
   }, []);
 
+  const handleTeamChange = (next: string) => {
+    // 切队前先把当前队的未保存改动落盘，避免 800ms 内切走丢数据
+    if (dirty && draftKey) {
+      saveDraft(formType, teamKey, member, fields, values, matchLabel);
+    }
+    // 从一个已选队切到另一队：清掉上一队的内容，避免把 A 队答案存进 B 队草稿。
+    // 第一次选队（此前还没队号）则保留用户在选队前已经填的内容。
+    const firstSelection = !/^\d{4,5}$/.test(teamKey.trim());
+    const keepContent =
+      firstSelection && (Object.keys(values).length > 0 || matchLabel.trim() !== '');
+    if (!firstSelection) {
+      setValues({});
+      setImages({});
+      setEditingId(null);
+      setPrefillInfo(null);
+      setPrefillState('idle');
+    }
+    setTeamKey(next);
+    // 选队前已经填的内容现在才拿到 draft key，必须重新标脏让防抖保存落盘。
+    setDirty(keepContent);
+    setDraftNotice(null);
+    setFormError('');
+    saveLastTeam(formType, member, next);
+  };
+
+  const discardDraft = () => {
+    if (draftNotice) clearDraft(formType, teamKey, member);
+    setValues({});
+    setDirty(false);
+    setDraftNotice(null);
+    setFormError('');
+  };
+
+  const handleClearForm = () => {
+    if (!window.confirm('确定清空这张表已填的内容和本地草稿吗？此操作不能撤销。')) return;
+    clearDraft(formType, teamKey, member);
+    setValues({});
+    setImages({});
+    setMatchLabel('');
+    setDirty(false);
+    setDraftNotice(null);
+    setFormError('');
+    setEditingId(null);
+    setPrefillInfo(null);
+    setPrefillState('idle');
+    setUploadPhase('idle');
+    setUploadError('');
+    setUploadedCount(0);
+    filesForUpload.current = [];
+  };
+
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (submitting || cooldown > 0) return;
@@ -396,6 +549,10 @@ export function FormPage({ formType }: FormPageProps) {
       }
 
       if (formType === 'on_field' && matchLabel.trim()) saveLastMatchLabel(matchLabel.trim());
+      // 提交成功立即清草稿；失败路径不走到这里，草稿原样保留
+      if (draftKey) clearDraft(formType, teamKey, member);
+      setDirty(false);
+      setDraftNotice(null);
       setSuccess({
         id: result.id,
         mode,
@@ -417,6 +574,10 @@ export function FormPage({ formType }: FormPageProps) {
     setValues({});
     setImages({});
     setTeamKey('');
+    saveLastTeam(formType, member, '');
+    setDirty(false);
+    setDraftNotice(null);
+    draftRestoredRef.current = '';
     setEditingId(null);
     setPrefillInfo(null);
     setPrefillState('idle');
@@ -572,6 +733,33 @@ export function FormPage({ formType }: FormPageProps) {
         </p>
       </section>
 
+      {draftNotice ? (
+        <div className="banner banner-draft" role="status" data-testid="draft-banner">
+          <p>
+            上次填写未提交，已恢复 {draftNotice.count} 项（保存于{' '}
+            {formatDraftTime(draftNotice.savedAt)}）
+          </p>
+          <div className="draft-banner-actions">
+            <button
+              type="button"
+              className="btn btn-secondary btn-small"
+              data-testid="draft-keep"
+              onClick={() => setDraftNotice(null)}
+            >
+              继续填写
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-small"
+              data-testid="draft-discard"
+              onClick={discardDraft}
+            >
+              丢弃草稿
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       {formError ? (
         <div className="banner banner-error" role="alert" data-testid="submit-error">
           {formError}
@@ -606,10 +794,7 @@ export function FormPage({ formType }: FormPageProps) {
             loading={teamsLoading}
             error={teamsError}
             value={teamKey}
-            onChange={(next) => {
-              setTeamKey(next);
-              setFormError('');
-            }}
+            onChange={handleTeamChange}
             disabled={submitting}
             onRetry={() => setTeamsNonce((n) => n + 1)}
           />
@@ -632,6 +817,7 @@ export function FormPage({ formType }: FormPageProps) {
                 data-testid="match-label"
                 onChange={(event) => {
                   setMatchLabel(event.target.value);
+                  setDirty(true);
                   setFormError('');
                 }}
               />
@@ -647,7 +833,10 @@ export function FormPage({ formType }: FormPageProps) {
                     type="button"
                     className="chip"
                     disabled={submitting}
-                    onClick={() => setMatchLabel(label)}
+                    onClick={() => {
+                      setMatchLabel(label);
+                      setDirty(true);
+                    }}
                   >
                     {label}
                   </button>
@@ -719,6 +908,16 @@ export function FormPage({ formType }: FormPageProps) {
         {fields.length === 0 ? (
           <div className="empty-block">这张表单没有可显示的题目，请联系管理员检查后端配置。</div>
         ) : null}
+
+        <button
+          type="button"
+          className="clear-form-btn"
+          data-testid="clear-form"
+          disabled={submitting}
+          onClick={handleClearForm}
+        >
+          清空本表
+        </button>
 
         <div className="form-actions">
           <button

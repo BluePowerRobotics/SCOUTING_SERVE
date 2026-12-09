@@ -486,15 +486,56 @@ class _CDP:
 
 PICK_MEMBER_JS = """(() => {
   const root = document.querySelector('#root');
-  const sel = root && root.querySelector('select');
-  if (!sel) return 'no-select';
+  const sel = root && (root.querySelector('select[data-testid="member-select"]') || root.querySelector('select'));
+  const text = root ? (root.innerText || '').replace(/\\s+/g, ' ').slice(0, 140) : '';
+  if (!sel) {
+    const input = root && (root.querySelector('input[data-testid="member-input"]') || root.querySelector('input'));
+    if (!input) return 'no-select:no-control|text=' + text;
+    const ph = input.getAttribute('placeholder') || '';
+    if (input.disabled) return 'no-select:loading(placeholder=' + ph + ')|text=' + text;
+    return 'no-select:manual-available(placeholder=' + ph + ')|text=' + text;
+  }
   const options = Array.from(sel.options).filter((o) => o.value);
-  if (!options.length) return 'no-option';
+  if (!options.length) {
+    return 'no-option:options=' + sel.options.length + '|placeholder=' + (sel.options[0] ? sel.options[0].text : '') + '|text=' + text;
+  }
   const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
   const choice = options[options.length - 1];
   setter.call(sel, choice.value);
   sel.dispatchEvent(new Event('change', { bubbles: true }));
   return 'picked:' + choice.text;
+})()"""
+
+# 名单加载失败时 MemberPicker 会退化成「手输名字」的 input（E-10 的现场兜底），
+# 这里用原生 setter + input 事件触发 React 的 onChange，和真人打字等价。
+MANUAL_MEMBER_JS = """(() => {
+  const root = document.querySelector('#root');
+  const input = root && (root.querySelector('input[data-testid="member-input"]') || root.querySelector('input'));
+  if (!input) return 'manual:no-input';
+  if (input.disabled) return 'manual:input-disabled(placeholder=' + (input.getAttribute('placeholder') || '') + ')';
+  const name = '验证员E2E';
+  const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+  setter.call(input, name);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  return 'manual:' + name;
+})()"""
+
+# 名字门是两段式渲染：members 未加载时 MemberPicker 渲染 input（loading 时 disabled），
+# 名单到了才切成 select（frontend/src/components/MemberPicker.tsx:26）。等待必须盯 select，
+# 不能盯 innerText 长度——「你是谁？」标题一渲染就 >10 字符，会在名单回来前误判（t16 回归）。
+MEMBER_WAIT_JS = """(() => {
+  const root = document.querySelector('#root');
+  if (!root) return { mounted: false, select: false, options: 0, input: false, disabled: false, placeholder: '' };
+  const sel = root.querySelector('select[data-testid="member-select"]') || root.querySelector('select');
+  const inp = root.querySelector('input[data-testid="member-input"]') || root.querySelector('input');
+  return {
+    mounted: true,
+    select: !!sel,
+    options: sel ? Array.from(sel.options).filter((o) => o.value).length : 0,
+    input: !!inp,
+    disabled: inp ? !!inp.disabled : false,
+    placeholder: inp ? (inp.getAttribute('placeholder') || '') : ''
+  };
 })()"""
 
 EXPAND_MORE_JS = """(() => {
@@ -541,6 +582,12 @@ def cdp_form_probe(browser: str, url: str, profile_dir: Path, budget_s: float = 
         "browser": Path(browser).name,
         "gate_text": "",
         "pick": "",
+        "pick_detail": "",
+        "select_seen": False,
+        "select_wait_ms": 0,
+        "members_state": {},
+        "gate_gone": False,
+        "form_wait_ms": 0,
         "expand": "",
         "before": 0,
         "after": 0,
@@ -570,7 +617,8 @@ def cdp_form_probe(browser: str, url: str, profile_dir: Path, budget_s: float = 
         cdp.call("Page.enable")
         cdp.call("Runtime.enable")
         cdp.call("Page.navigate", {"url": url})
-        # 等 React 首次挂载（#root 有文字）
+        # 等 React 首次挂载（#root 有文字）。注意：名字门标题一出现就会满足这个条件，
+        # 此时 /api/members 很可能还没回来 —— 选人不能在这里做（见下面的 select 等待）。
         deadline = time.time() + budget_s
         while time.time() < deadline:
             try:
@@ -581,8 +629,60 @@ def cdp_form_probe(browser: str, url: str, profile_dir: Path, budget_s: float = 
                 info["gate_text"] = str(txt)
                 break
             time.sleep(0.5)
-        info["pick"] = str(cdp.js(PICK_MEMBER_JS))
-        time.sleep(1.5)
+
+        # 明确等「名字门的下拉框」出现：名单没加载完时 MemberPicker 渲染的是
+        # input（loading 时 disabled），名单到了才换成 select。超时后若 input 可用
+        # （名单加载失败）就走手输兜底，不在这里卡死。
+        wait_start = time.time()
+        state: dict = {}
+        while time.time() - wait_start < budget_s:
+            try:
+                state = cdp.js(MEMBER_WAIT_JS) or {}
+            except Exception:  # noqa: BLE001
+                state = {}
+            if state.get("select"):
+                break
+            if state.get("input") and not state.get("disabled"):
+                break  # 名单加载失败 → 手输兜底路径
+            time.sleep(0.25)
+        info["select_seen"] = bool(state.get("select"))
+        info["select_wait_ms"] = int((time.time() - wait_start) * 1000)
+        info["members_state"] = {
+            "select": bool(state.get("select")),
+            "options": int(state.get("options") or 0),
+            "input": bool(state.get("input")),
+            "disabled": bool(state.get("disabled")),
+            "placeholder": str(state.get("placeholder") or ""),
+        }
+        pick = str(cdp.js(PICK_MEMBER_JS))
+        if pick.startswith("no-select") or pick.startswith("no-option"):
+            manual = str(cdp.js(MANUAL_MEMBER_JS))
+            if manual.startswith("manual:") and "no-input" not in manual and "input-disabled" not in manual:
+                pick = f"{manual}|fallback_from={pick.split('|')[0]}"
+            else:
+                pick = f"{pick}|manual={manual}"
+        info["pick"] = pick
+        info["pick_detail"] = (
+            f"select_seen={info['select_seen']} options={info['members_state']['options']} "
+            f"select_wait_ms={info['select_wait_ms']} members_state={json.dumps(info['members_state'], ensure_ascii=False)}"
+        )
+
+        # 选人后等名字门消失（表单出现）。pick 没成功时只等 3 秒，避免白等。
+        pick_ok = pick.startswith("picked") or pick.startswith("manual:")
+        form_start = time.time()
+        gate_gone = False
+        while time.time() - form_start < (20 if pick_ok else 3):
+            try:
+                now_txt = str(cdp.js("document.querySelector('#root') ? document.querySelector('#root').innerText : ''") or "")
+            except Exception:  # noqa: BLE001
+                now_txt = ""
+            if "你是谁" not in now_txt:
+                gate_gone = True
+                break
+            time.sleep(0.25)
+        info["gate_gone"] = gate_gone
+        info["form_wait_ms"] = int((time.time() - form_start) * 1000)
+        time.sleep(0.4)
         root_text = str(cdp.js("document.querySelector('#root').innerText") or "")
         info["before"] = int(cdp.js("document.querySelectorAll('#root input, #root select').length") or 0)
         if "自动阶段" not in root_text or info["before"] < 8:
@@ -966,13 +1066,16 @@ def main() -> int:
             note = info["note"]
             gate_ok = "你是谁" in gate_text and "先选名字" in gate_text
             form_ok = "场上观察 · 看台上记单队一场" in form_text or "必看区" in form_text
+            pick_ok = info["pick"].startswith("picked") or info["pick"].startswith("manual:")
             check(
                 "B23",
                 "headless 真渲染：/form/on-field 先出「你是谁？」名字门，选人后渲染出表单",
-                bool(gate_ok and form_ok and not note),
-                expect="gate 文本含「你是谁/先选名字」；选人后含「场上观察 · 看台上记单队一场」或「必看区」",
-                actual=f"browser={info['browser']} gate_ok={gate_ok} pick={info['pick']} form_ok={form_ok} "
+                bool(gate_ok and pick_ok and form_ok and not note),
+                expect="gate 含「你是谁/先选名字」；等 select 出现后选人成功（picked/manual）；选人后含「场上观察 · 看台上记单队一场」或「必看区」",
+                actual=f"browser={info['browser']} gate_ok={gate_ok} pick={info['pick']!r} pick_ok={pick_ok} "
+                f"form_ok={form_ok} gate_gone={info['gate_gone']} {info['pick_detail']} "
                 f"gate_text={gate_text[:60]!r} form_text={form_text[:80]!r} note={note}",
+                evidence=f"pick={info['pick']!r} {info['pick_detail']} form_wait_ms={info['form_wait_ms']}",
             )
             form_snippet = re.sub(r"\s+", " ", form_text)[:200]
             check(
@@ -981,6 +1084,7 @@ def main() -> int:
                 "自动阶段" in form_text and info["after"] >= 8 and not note,
                 expect="root 文本含「自动阶段」、input+select>=8",
                 actual=f"自动阶段={'自动阶段' in form_text} 控件数 before={info['before']} after={info['after']} "
+                f"select_wait_ms={info['select_wait_ms']} form_wait_ms={info['form_wait_ms']} "
                 f"expand={info['expand']} dom_len={len(info['dom'])} note={note}",
                 evidence=f"表单文本片段: {form_snippet}",
             )

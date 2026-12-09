@@ -12,14 +12,22 @@ import json
 import sqlite3
 import sys
 
+# 与 scripts/backup.py 一致：中文输出统一 UTF-8（重定向到文件/管道时不乱码）
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:  # noqa: BLE001 - 老环境没有 reconfigure 就算了
+        pass
+
 MIN_PY = (3, 11)
 MIN_SQLITE = (3, 38)   # JSON1 默认内置；VACUUM INTO 需 3.27+，3.38 是稳妥下限
 
 CHECKS = []
 
 
-def check(name, ok, detail=""):
-    CHECKS.append({"name": name, "ok": bool(ok), "detail": str(detail)})
+def check(name, ok, detail="", level="error"):
+    """level="error" → 失败即不通过；level="warn" → 只提示黄色警告，不影响退出码。"""
+    CHECKS.append({"name": name, "ok": bool(ok), "detail": str(detail), "level": level})
     return ok
 
 
@@ -93,10 +101,35 @@ def main():
     ok, utc_iso = probe("select strftime('%Y-%m-%dT%H:%M:%SZ','now')")
     check("可生成带 Z 的 ISO8601（I-01 方案 A）", ok, utc_iso)
 
+    # ---- 备份计划任务：比赛日「每小时一次」靠它（docs/05 §8.1、t13）----
+    # 开发机不装计划任务很正常 → 未注册只给 WARN，不算失败。
+    import subprocess
+
+    task_name = "SCOUTING_SERVE_BACKUP"
+    try:
+        proc = subprocess.run(
+            ["schtasks", "/query", "/tn", task_name],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        registered = proc.returncode == 0
+        task_detail = (
+            "已注册（每小时整点）"
+            if registered
+            else "未注册（开发机正常；比赛机请双击 deploy\\install-backup-task.bat）"
+        )
+    except Exception as exc:  # noqa: BLE001 - 自检要吞掉一切异常
+        registered = False
+        task_detail = "无法调用 schtasks：%s: %s" % (type(exc).__name__, exc)
+    check("备份计划任务 %s" % task_name, registered, task_detail, level="warn")
+
     # ---- 汇总 ----
-    failed = [c for c in CHECKS if not c["ok"]]
+    failed = [c for c in CHECKS if not c["ok"] and c.get("level", "error") != "warn"]
+    warnings = [c for c in CHECKS if not c["ok"] and c.get("level") == "warn"]
     if "--json" in sys.argv:
         print(json.dumps({"ok": not failed, "checks": CHECKS,
+                          "warnings": len(warnings),
                           "python": "%d.%d.%d" % py,
                           "sqlite": sqlite3.sqlite_version}, ensure_ascii=False, indent=2))
     else:
@@ -104,11 +137,19 @@ def main():
         print("SCOUTING_SERVE 环境能力自检")
         print("=" * 62)
         for c in CHECKS:
-            print("  %s  %-42s %s" % ("PASS" if c["ok"] else "FAIL", c["name"], c["detail"]))
+            if c["ok"]:
+                tag = "PASS"
+            elif c.get("level") == "warn":
+                tag = "WARN"
+            else:
+                tag = "FAIL"
+            print("  %s  %-42s %s" % (tag, c["name"], c["detail"]))
         print("-" * 62)
         if failed:
             print("结论：不通过（%d 项失败）。服务不应启动。" % len(failed))
             print("处理：升级 Python 到 3.12，或换一个自带较新 SQLite 的发行包。")
+        elif warnings:
+            print("结论：全部通过（%d 项黄色警告，不影响启动；比赛机建议按提示补上）。" % len(warnings))
         else:
             print("结论：全部通过。")
         print("=" * 62)

@@ -30,10 +30,22 @@
           "required": false,
           "visible": true,
           "options": [
-            { "key": "left_hive", "label": "左路 → 撞蜂巢" },
-            { "key": "mid_collect", "label": "中路 → 捡球" },
-            { "key": "right_hive", "label": "右路 → 撞蜂巢" },
-            { "key": "no_auto", "label": "没有自动 / 不动" }
+            {
+              "key": "left_hive",
+              "label": "左路 → 撞蜂巢"
+            },
+            {
+              "key": "mid_collect",
+              "label": "中路 → 捡球"
+            },
+            {
+              "key": "right_hive",
+              "label": "右路 → 撞蜂巢"
+            },
+            {
+              "key": "no_auto",
+              "label": "没有自动 / 不动"
+            }
           ],
           "note": "占位选项（测试版）：官方无路径编号，正式版本由用户替换"
         },
@@ -44,10 +56,22 @@
           "label": "自动阶段做成了吗",
           "required": false,
           "options": [
-            { "key": "not_moved", "label": "没动 / 停在原地" },
-            { "key": "moved_no_score", "label": "动了但没得分" },
-            { "key": "partial", "label": "做了一部分" },
-            { "key": "complete", "label": "完整完成" }
+            {
+              "key": "not_moved",
+              "label": "没动 / 停在原地"
+            },
+            {
+              "key": "moved_no_score",
+              "label": "动了但没得分"
+            },
+            {
+              "key": "partial",
+              "label": "做了一部分"
+            },
+            {
+              "key": "complete",
+              "label": "完整完成"
+            }
           ]
         },
         {
@@ -89,12 +113,17 @@
         {
           "key": "flower_owned",
           "core": false,
-          "type": "number",
-          "label": "结束时占了几朵花（FLOWER，最上面的球是谁的就算谁的，0–4）",
+          "type": "boolean",
+          "label": "有没有占住花（至少 1 朵）",
           "required": false,
-          "min": 0,
-          "max": 4,
-          "core": false
+          "help": "手册 §10.5.2：花里最高的球是谁的颜色，整朵花连带里面的球都算他的。测试版只记有无，不记朵数（F-05 裁决）。"
+        },
+        {
+          "key": "can_push_garden",
+          "type": "boolean",
+          "label": "会不会往花园推球",
+          "core": false,
+          "help": "GARDEN 一球 1 分、可反复推，且不是保护区。测试版只记能力有无，不记数量（F-06 裁决）。"
         },
         {
           "key": "teleop_score",
@@ -112,10 +141,22 @@
           "label": "投篮准不准",
           "required": false,
           "options": [
-            { "key": "no_shot", "label": "基本没投" },
-            { "key": "low", "label": "不太准（经常偏）" },
-            { "key": "medium", "label": "一般" },
-            { "key": "high", "label": "很准（几乎都进）" }
+            {
+              "key": "no_shot",
+              "label": "基本没投"
+            },
+            {
+              "key": "low",
+              "label": "不太准（经常偏）"
+            },
+            {
+              "key": "medium",
+              "label": "一般"
+            },
+            {
+              "key": "high",
+              "label": "很准（几乎都进）"
+            }
           ]
         },
         {
@@ -125,8 +166,14 @@
           "label": "能投哪些球",
           "required": false,
           "options": [
-            { "key": "ball_pollen", "label": "小球 / 花粉（POLLEN，黄，7.1cm）" },
-            { "key": "ball_nectar", "label": "大球 / 花蜜（NECTAR，红，9.1cm）" }
+            {
+              "key": "ball_pollen",
+              "label": "小球 / 花粉（POLLEN，黄，7.1cm）"
+            },
+            {
+              "key": "ball_nectar",
+              "label": "大球 / 花蜜（NECTAR，红，9.1cm）"
+            }
           ]
         },
         {
@@ -151,11 +198,26 @@
           "label": "靠什么得分（可多选）",
           "required": false,
           "options": [
-            { "key": "hive_tip", "label": "撞翻蜂巢（HIVE TIP）" },
-            { "key": "flower", "label": "投进花里（FLOWER）" },
-            { "key": "garden", "label": "推进花园（GARDEN）" },
-            { "key": "cell", "label": "蜂巢里留球（CELL）" },
-            { "key": "park", "label": "停车（PARK / LEAVE）" }
+            {
+              "key": "hive_tip",
+              "label": "撞翻蜂巢（HIVE TIP）"
+            },
+            {
+              "key": "flower",
+              "label": "投进花里（FLOWER）"
+            },
+            {
+              "key": "garden",
+              "label": "推进花园（GARDEN）"
+            },
+            {
+              "key": "cell",
+              "label": "蜂巢里留球（CELL）"
+            },
+            {
+              "key": "park",
+              "label": "停车（PARK / LEAVE）"
+            }
           ]
         },
         {
@@ -165,11 +227,26 @@
           "label": "底盘类型",
           "required": false,
           "options": [
-            { "key": "swerve", "label": "Swerve 舵轮" },
-            { "key": "mecanum", "label": "麦轮（mecanum）" },
-            { "key": "x_drive", "label": "X 驱动" },
-            { "key": "tank", "label": "差速 / 履带" },
-            { "key": "unclear", "label": "看不清" }
+            {
+              "key": "swerve",
+              "label": "Swerve 舵轮"
+            },
+            {
+              "key": "mecanum",
+              "label": "麦轮（mecanum）"
+            },
+            {
+              "key": "x_drive",
+              "label": "X 驱动"
+            },
+            {
+              "key": "tank",
+              "label": "差速 / 履带"
+            },
+            {
+              "key": "unclear",
+              "label": "看不清"
+            }
           ]
         },
         {
@@ -244,11 +321,26 @@
           "label": "信息是从谁那里问到的",
           "required": false,
           "options": [
-            { "key": "captain", "label": "队长" },
-            { "key": "programmer", "label": "程序员 / 操作手" },
-            { "key": "other_member", "label": "其他队员" },
-            { "key": "coach", "label": "教练 / 导师" },
-            { "key": "no_interview", "label": "没访谈，只看照片推断" }
+            {
+              "key": "captain",
+              "label": "队长"
+            },
+            {
+              "key": "programmer",
+              "label": "程序员 / 操作手"
+            },
+            {
+              "key": "other_member",
+              "label": "其他队员"
+            },
+            {
+              "key": "coach",
+              "label": "教练 / 导师"
+            },
+            {
+              "key": "no_interview",
+              "label": "没访谈，只看照片推断"
+            }
           ]
         },
         {
@@ -257,11 +349,26 @@
           "label": "发射机构类型",
           "required": false,
           "options": [
-            { "key": "flywheel", "label": "飞轮" },
-            { "key": "catapult", "label": "弹射 / 弹簧" },
-            { "key": "pusher", "label": "推杆（直接推球）" },
-            { "key": "none", "label": "没有发射机构" },
-            { "key": "other", "label": "其他" }
+            {
+              "key": "flywheel",
+              "label": "飞轮"
+            },
+            {
+              "key": "catapult",
+              "label": "弹射 / 弹簧"
+            },
+            {
+              "key": "pusher",
+              "label": "推杆（直接推球）"
+            },
+            {
+              "key": "none",
+              "label": "没有发射机构"
+            },
+            {
+              "key": "other",
+              "label": "其他"
+            }
           ]
         },
         {
@@ -277,9 +384,18 @@
           "label": "机器人尺寸",
           "required": false,
           "options": [
-            { "key": "18x18x18", "label": "满尺寸（18×18×18 英寸）" },
-            { "key": "under_18", "label": "小于满尺寸" },
-            { "key": "unclear", "label": "没量过 / 不知道" }
+            {
+              "key": "18x18x18",
+              "label": "满尺寸（18×18×18 英寸）"
+            },
+            {
+              "key": "under_18",
+              "label": "小于满尺寸"
+            },
+            {
+              "key": "unclear",
+              "label": "没量过 / 不知道"
+            }
           ]
         },
         {
@@ -296,11 +412,26 @@
           "label": "底盘传动",
           "required": false,
           "options": [
-            { "key": "swerve", "label": "Swerve 舵轮" },
-            { "key": "mecanum", "label": "麦轮（mecanum）" },
-            { "key": "x_drive", "label": "X 驱动" },
-            { "key": "tank", "label": "差速 / 履带" },
-            { "key": "other", "label": "其他" }
+            {
+              "key": "swerve",
+              "label": "Swerve 舵轮"
+            },
+            {
+              "key": "mecanum",
+              "label": "麦轮（mecanum）"
+            },
+            {
+              "key": "x_drive",
+              "label": "X 驱动"
+            },
+            {
+              "key": "tank",
+              "label": "差速 / 履带"
+            },
+            {
+              "key": "other",
+              "label": "其他"
+            }
           ]
         },
         {
@@ -309,11 +440,26 @@
           "label": "得分方式（可多选）",
           "required": false,
           "options": [
-            { "key": "hive_tip", "label": "撞翻蜂巢（HIVE TIP）" },
-            { "key": "flower", "label": "投进花里（FLOWER）" },
-            { "key": "garden", "label": "推进花园（GARDEN）" },
-            { "key": "cell", "label": "蜂巢里留球（CELL）" },
-            { "key": "park", "label": "停车（PARK / LEAVE）" }
+            {
+              "key": "hive_tip",
+              "label": "撞翻蜂巢（HIVE TIP）"
+            },
+            {
+              "key": "flower",
+              "label": "投进花里（FLOWER）"
+            },
+            {
+              "key": "garden",
+              "label": "推进花园（GARDEN）"
+            },
+            {
+              "key": "cell",
+              "label": "蜂巢里留球（CELL）"
+            },
+            {
+              "key": "park",
+              "label": "停车（PARK / LEAVE）"
+            }
           ]
         },
         {
@@ -362,9 +508,18 @@
           "label": "【单选】选一项",
           "required": false,
           "options": [
-            { "key": "opt_a", "label": "选项 A" },
-            { "key": "opt_b", "label": "选项 B" },
-            { "key": "opt_c", "label": "选项 C" }
+            {
+              "key": "opt_a",
+              "label": "选项 A"
+            },
+            {
+              "key": "opt_b",
+              "label": "选项 B"
+            },
+            {
+              "key": "opt_c",
+              "label": "选项 C"
+            }
           ]
         },
         {
@@ -373,10 +528,22 @@
           "label": "【多选】可多选，也可一个都不选",
           "required": false,
           "options": [
-            { "key": "opt_a", "label": "选项 A" },
-            { "key": "opt_b", "label": "选项 B" },
-            { "key": "opt_c", "label": "选项 C" },
-            { "key": "opt_d", "label": "选项 D" }
+            {
+              "key": "opt_a",
+              "label": "选项 A"
+            },
+            {
+              "key": "opt_b",
+              "label": "选项 B"
+            },
+            {
+              "key": "opt_c",
+              "label": "选项 C"
+            },
+            {
+              "key": "opt_d",
+              "label": "选项 D"
+            }
           ]
         },
         {

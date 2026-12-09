@@ -53,9 +53,11 @@ python -m uvicorn app.main:app --app-dir backend --port 8000
 
 | 方式 | 谁能用 | 需要什么 |
 |---|---|---|
-| 局域网直连 | 同一个 Wi-Fi 的手机 | 把 `HOST` 设为 `0.0.0.0`，手机访问 `http://<内网IP>:8000` |
+| 局域网直连 | 同一个 Wi-Fi 的手机 | `deploy\start-lan.bat`（双击即用，会自动把手机该访问的完整地址打在大字上） |
 | 临时隧道 | 任何网络 | `deploy\start-tunnel.bat`（零账号，地址每次变） |
 | 固定域名 | 任何网络 | Cloudflare Named Tunnel + 自己的域名 |
+
+> **比赛日首选局域网。** 隧道会断、会限速、会被场馆 Wi-Fi 干扰；同一个 Wi-Fi 直连是最短路径，也是手册第 5 章写明的「第一逃生路线」。
 
 详见 [`deploy/公网接入配置指南.md`](deploy/公网接入配置指南.md) 与 [`docs/05-部署与现场手册.md`](docs/05-部署与现场手册.md)。
 

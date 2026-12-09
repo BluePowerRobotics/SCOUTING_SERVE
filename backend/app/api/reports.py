@@ -16,6 +16,7 @@ from typing import Any, Iterable
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 
+from ..core.validation import extract_path_list
 from ..db.repo import (
     field_conflicts,
     my_team_keys,
@@ -190,12 +191,9 @@ def team_report(
         scores = _numbers(rows, SCORE_FIELD)
         paths: list[dict[str, Any]] = []
         for row in rows:
-            payload = payload_of(row)
-            raw_paths = payload.get(PATHS_FIELD)
-            if isinstance(raw_paths, list):
-                for path in raw_paths:
-                    if isinstance(path, list):
-                        paths.append({"points": path, "response_id": row["id"], "submitter": row["submitter"]})
+            # 库内 shape 可能是契约对象（{"points":[...]}）或历史裸点数组，读取侧统一还原成点数组
+            for points in extract_path_list(payload_of(row).get(PATHS_FIELD)):
+                paths.append({"points": points, "response_id": row["id"], "submitter": row["submitter"]})
         latest = max(rows, key=lambda r: (r["created_at"], r["id"]))
         matches.append(
             {
@@ -252,19 +250,19 @@ def _opponent_payload(conn: sqlite3.Connection, team_key: str) -> dict[str, Any]
 
     paths: list[dict[str, Any]] = []
     for row in rows:
-        payload = payload_of(row)
-        raw_paths = payload.get(PATHS_FIELD)
-        if not isinstance(raw_paths, list):
-            continue
-        for path in raw_paths:
-            if isinstance(path, list) and len(paths) < 10:
-                paths.append(
-                    {
-                        "match_label": row["match_label"],
-                        "points": path,
-                        "submitter": row["submitter"],
-                    }
-                )
+        if len(paths) >= 10:
+            break
+        # 契约形状 [{"points":[...]}] 与历史裸点数组都兼容（校验层已统一，但老数据可能还在）
+        for points in extract_path_list(payload_of(row).get(PATHS_FIELD)):
+            if len(paths) >= 10:
+                break
+            paths.append(
+                {
+                    "match_label": row["match_label"],
+                    "points": points,
+                    "submitter": row["submitter"],
+                }
+            )
     conflicts = [
         {"field": item["field"], "values": item["values"]}
         for item in field_conflicts([{"payload": payload_of(row), "submitter": row["submitter"]} for row in rows])[:5]

@@ -8,6 +8,15 @@
    **不拒绝**，返还 ``flag_reason``，由调用方写 ``raw_response.flagged=1``（D-063：宁可标黄也不要丢数据）。
 
 另外：``None`` 与空串都表示「未观察」，POST 时从 payload 里剔除（D-009：绝不写 0/""/false）。
+
+**几何字段的入库形状**（t5 起统一；与 ``docs/04-数据库设计.md`` §4 的契约示例一致）：
+
+- ``path_list`` → ``[{"points": [[x, y], ...]}, ...]``（每条路径一个对象）
+- ``tap_dots``  → ``{"points": [[x, y], ...]}``（点集是对象，以后要加落点标记也不用改形状）
+
+校验层同时接受历史的裸点数组形状（``[[x,y],...]`` = 一条路径 / ``[[[x,y],...],...]`` = 多条路径、
+tap_dots 的 ``[[x,y],...]``），写库前一律归一化成上面的契约形状。读取侧请用
+``extract_path_list`` / ``extract_points``，它们对两种形状都容错。
 """
 
 from __future__ import annotations
@@ -169,40 +178,94 @@ def _validate_value(field_def: dict[str, Any], value: Any, flags: list[str]) -> 
     raise ApiError(400, "FORM_TYPE_INVALID", f"字段「{label}」的题型 {ftype} 未知", key)
 
 
-def _validate_path_list(field_def: dict[str, Any], value: Any, flags: list[str]) -> list[list[list[float]]]:
-    """path_list = 路径数组；每条路径是点数组。首次写入也允许只给一条路径的点数组。"""
+def _is_point_pair(value: Any) -> bool:
+    """判断「一个坐标点」：长度为 2、两个分量都是数字。
+
+    不能只看长度 2：``[[x,y], [x,y]]`` 既可能是「一条含 2 个点的路径」，
+    也可能是「两条各含 1 个点的路径」。这里要求分量是数字，避免把嵌套数组误判成点。
+    """
+    return (
+        isinstance(value, (list, tuple))
+        and len(value) == 2
+        and all(isinstance(item, (int, float)) and not isinstance(item, bool) for item in value)
+    )
+
+
+def _parse_points(raw_points: Any, label: str, key: str, path_no: int | None = None) -> list[list[float]]:
+    """逐点校验并把坐标归一化成 ``[[x,y],...]``；坐标越界直接 400，不静默修值。"""
+    where = f"第 {path_no} 条路径" if path_no is not None else ""
+    points: list[list[float]] = []
+    for point in raw_points:
+        parsed = _point(point)
+        if parsed is None:
+            raise ApiError(
+                400,
+                "OUT_OF_RANGE",
+                f"字段「{label}」{where}有非法坐标：{point!r}（需 0~1 的 [x,y]）",
+                key,
+            )
+        points.append([parsed[0], parsed[1]])
+    return points
+
+
+def _validate_path_list(
+    field_def: dict[str, Any], value: Any, flags: list[str]
+) -> list[dict[str, list[list[float]]]]:
+    """path_list = 路径数组；入库恒为 ``[{"points": [[x,y],...]}, ...]``。
+
+    契约/前端发送形状是 ``[{"points":[...]}]``（docs/04 §4、frontend/src/lib/fields.ts）；
+    同时兼容历史裸点数组 ``[[x,y],...]``（一条路径）与 ``[[[x,y],...],...]``（多条路径）。
+    """
     key = field_def["key"]
     label = field_def.get("label") or key
     if not isinstance(value, list):
-        raise ApiError(400, "VALIDATION_ERROR", f"字段「{label}」需要路径数组", key)
+        raise ApiError(
+            400,
+            "VALIDATION_ERROR",
+            f"字段「{label}」需要路径数组（[{{\"points\": [[x,y], ...]}}]）",
+            key,
+        )
+    if not value:
+        return []
 
-    # 形态判定：[[x,y],...] → 一条路径；[[[x,y],...],...] → 多条路径
-    if value and all(isinstance(p, (list, tuple)) and len(p) == 2 for p in value):
+    # 形态判定：整份 value 就是一串点 → 一条路径的裸数组；否则按「路径条目」逐个判断
+    if all(_is_point_pair(item) for item in value):
         raw_paths: list[Any] = [value]
     else:
-        raw_paths = value
+        raw_paths = list(value)
 
-    paths: list[list[list[float]]] = []
+    paths: list[dict[str, list[list[float]]]] = []
     for idx, raw_path in enumerate(raw_paths):
-        if not isinstance(raw_path, (list, tuple)):
-            raise ApiError(400, "VALIDATION_ERROR", f"字段「{label}」第 {idx + 1} 条路径必须是点数组", key)
-        points: list[list[float]] = []
-        for point in raw_path:
-            parsed = _point(point)
-            if parsed is None:
+        if isinstance(raw_path, dict):
+            if "points" not in raw_path:
                 raise ApiError(
                     400,
-                    "OUT_OF_RANGE",
-                    f"字段「{label}」第 {idx + 1} 条路径有非法坐标：{point!r}（需 0~1 的 [x,y]）",
+                    "VALIDATION_ERROR",
+                    f"字段「{label}」第 {idx + 1} 条路径缺少 points（需 {{\"points\": [[x,y], ...]}}）",
                     key,
                 )
-            points.append([parsed[0], parsed[1]])
+            raw_points = raw_path["points"]
+            if not isinstance(raw_points, (list, tuple)):
+                raise ApiError(
+                    400, "VALIDATION_ERROR", f"字段「{label}」第 {idx + 1} 条路径的 points 必须是点数组", key
+                )
+        elif isinstance(raw_path, (list, tuple)):
+            raw_points = raw_path
+        else:
+            raise ApiError(
+                400,
+                "VALIDATION_ERROR",
+                f"字段「{label}」第 {idx + 1} 条路径必须是点数组或 {{\"points\": [...]}} 对象",
+                key,
+            )
+
+        points = _parse_points(raw_points, label, key, idx + 1)
         if not points:
             raise ApiError(400, "VALIDATION_ERROR", f"字段「{label}」第 {idx + 1} 条路径没有任何点", key)
         max_points = field_def.get("max_points_per_path")
         if max_points and len(points) > max_points:
             flags.append(f"{key} 第 {idx + 1} 条路径点数 {len(points)} 超过 {max_points}")
-        paths.append(points)
+        paths.append({"points": points})
 
     if not field_def.get("allow_multiple_paths", False) and len(paths) > 1:
         raise ApiError(400, "VALIDATION_ERROR", f"字段「{label}」只允许 1 条路径，收到 {len(paths)} 条", key)
@@ -212,26 +275,73 @@ def _validate_path_list(field_def: dict[str, Any], value: Any, flags: list[str])
     return paths
 
 
-def _validate_tap_dots(field_def: dict[str, Any], value: Any, flags: list[str]) -> list[list[float]]:
-    """tap_dots = **无序点集**（D-088），不排序、不连线，点顺序即录入顺序。"""
+def _validate_tap_dots(field_def: dict[str, Any], value: Any, flags: list[str]) -> dict[str, list[list[float]]]:
+    """tap_dots = **无序点集**（D-088），不排序、不连线，点顺序即录入顺序。
+
+    入库恒为 ``{"points": [[x,y],...]}``；契约/前端形状 ``{"points":[...]}`` 与历史裸点数组都接受。
+    """
     key = field_def["key"]
     label = field_def.get("label") or key
-    if not isinstance(value, list):
-        raise ApiError(400, "VALIDATION_ERROR", f"字段「{label}」需要点数组", key)
+    if isinstance(value, dict):
+        if "points" not in value:
+            raise ApiError(
+                400, "VALIDATION_ERROR", f"字段「{label}」需要 {{\"points\": [[x,y], ...]}}", key
+            )
+        raw_points = value["points"]
+        if not isinstance(raw_points, (list, tuple)):
+            raise ApiError(400, "VALIDATION_ERROR", f"字段「{label}」的 points 必须是点数组", key)
+    elif isinstance(value, (list, tuple)):
+        raw_points = value
+    else:
+        raise ApiError(
+            400,
+            "VALIDATION_ERROR",
+            f"字段「{label}」需要点集 {{\"points\": [[x,y], ...]}} 或点数组",
+            key,
+        )
+
+    points = _parse_points(raw_points, label, key)
+    max_points = field_def.get("max_points")
+    if max_points and len(points) > max_points:
+        flags.append(f"{key} 点数 {len(points)} 超过 {max_points}")
+    return {"points": points}
+
+
+def extract_path_list(value: Any) -> list[list[list[float]]]:
+    """读取侧：把任意历史形状的 path_list 还原成 ``[[[x,y],...],...]``（坏数据跳过，不抛错）。"""
+    if not isinstance(value, (list, tuple)) or not value:
+        return []
+    entries: list[Any] = [value] if all(_is_point_pair(item) for item in value) else list(value)
+    paths: list[list[list[float]]] = []
+    for entry in entries:
+        raw_points = entry.get("points") if isinstance(entry, dict) else entry
+        if not isinstance(raw_points, (list, tuple)):
+            continue
+        points: list[list[float]] = []
+        ok = True
+        for point in raw_points:
+            parsed = _point(point)
+            if parsed is None:
+                ok = False
+                break
+            points.append([parsed[0], parsed[1]])
+        if ok and points:
+            paths.append(points)
+    return paths
+
+
+def extract_points(value: Any) -> list[list[float]]:
+    """读取侧：把任意历史形状的 tap_dots 还原成 ``[[x,y],...]``（坏数据返回空列表）。"""
+    if isinstance(value, dict):
+        value = value.get("points")
+    if not isinstance(value, (list, tuple)):
+        return []
     points: list[list[float]] = []
     for point in value:
         parsed = _point(point)
         if parsed is None:
-            raise ApiError(
-                400,
-                "OUT_OF_RANGE",
-                f"字段「{label}」有非法坐标：{point!r}（需 0~1 的 [x,y]）",
-                key,
-            )
+            return []
         points.append([parsed[0], parsed[1]])
-    max_points = field_def.get("max_points")
-    if max_points and len(points) > max_points:
-        flags.append(f"{key} 点数 {len(points)} 超过 {max_points}")
     return points
 
 

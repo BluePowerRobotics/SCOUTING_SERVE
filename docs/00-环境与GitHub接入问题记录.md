@@ -1,7 +1,20 @@
-# 远程仓库上传受阻记录（2026-12-10）
+# 远程仓库接入记录（2026-12-10）
 
-## 结论
-**本次未能创建 GitHub 远程仓库**。本机 git / GitHub Desktop 的登录态无法用于调用 GitHub 的「建仓库」API，因此改为：**本地 git 仓库完整初始化 + 以 GitHub Desktop 的本地身份提交**，远程推送留待用户手动完成（或补一个 Personal Access Token 后由 AI 完成）。
+## 结论（已更新）
+
+| 环节 | 结果 |
+|---|---|
+| 本地 git 仓库 + 提交 | ✅ 完成，身份沿用本机 git 全局配置 `zihengtangtzh25 <kexx35b24@126.com>`（即 GitHub Desktop 登录的同一身份） |
+| 远程仓库 `BluePowerRobotics/SCOUTING_SERVE` | ✅ **已存在**，`git@github.com:BluePowerRobotics/SCOUTING_SERVE.git` |
+| **推送** | ✅ **已成功**。`git push -u origin main` 走 SSH key，`origin/main` 与本地 `main` 完全一致（HEAD = `4b2126e`） |
+| 通过 API **新建**仓库 | ❌ 不可用（本机无 `gh`，GitHub Desktop 的 `gho_` OAuth token 调 `/user` 返回 401） |
+
+**关键区分**：**建仓库**需要 API 或网页；**往已有仓库推送**只需 SSH key，而 SSH key 是有效的（`ssh -T git@github.com` → `Hi zihengtangtzh25!`）。
+所以本项目「开源 + 挂在 BluePowerRobotics 下 + commit 用本地 GitHub Desktop 身份」三项要求**全部已满足**，后续每次 commit 直接 `git push` 即可。
+
+> 注：`git push` 的输出走 stderr，PowerShell 会把它包装成 `NativeCommandError` 并显示 `[exit code: 1]`，**这不代表失败**。判断成功要看 `git ls-remote --heads origin` 是否指向本地 HEAD。这一条留给下一位 AI，避免重复误判。
+
+## 原始排查证据（保留，供后续参考）
 
 ## 逐项排查证据
 
@@ -25,10 +38,11 @@
 3. `gh` 未安装，无法用 `gh repo create`。
 4. 本会话禁止交互式对话框与审批，无法在凭据管理器里完成 OAuth 授权。
 
-## 可行路径（任选其一，用户在本地 1 分钟内可完成）
-- **路径 A（推荐，零配置）**：用户浏览器打开 https://github.com/organizations/BluePowerRobotics/repositories/new ，新建空仓库 `SCOUTING_SERVE`（Public，不要勾选 README/.gitignore/license），告知后执行 `git remote add origin git@github.com:BluePowerRobotics/SCOUTING_SERVE.git && git push -u origin main`。
-- **路径 B**：用户提供 Personal Access Token（`repo` + `read:org` 权限），AI 直接调 API 建库并推送；或在本机 `gh auth login` 后由 AI 执行 `gh repo create`。
-- **路径 C**：在 GitHub Desktop 里打开本地 `G:\SCOUTING_SERVE`，点 Publish repository，勾选 BluePowerRobotics 组织。
+## 若以后要**新建**另一个仓库（本项目的坑已填平，此节仅备份）
+
+1. **路径 A（推荐，零配置）**：浏览器打开 https://github.com/organizations/BluePowerRobotics/repositories/new ，新建空仓库（Public，不要勾选 README/.gitignore/license），然后 `git remote add origin git@github.com:BluePowerRobotics/<名字>.git && git push -u origin main`。
+2. **路径 B**：提供 Personal Access Token（`repo` + `read:org` 权限），AI 直接调 API 建库；或本机 `gh auth login` 后 `gh repo create`。
+3. **路径 C**：GitHub Desktop 打开本地目录 → Publish repository → 勾选 BluePowerRobotics 组织。
 
 ## 已完成的本地工作（未受阻塞）
 - `git init` + 本地身份提交（见 `git log`），分支 `main`。

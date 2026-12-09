@@ -83,8 +83,11 @@ python -m uvicorn app.main:app --app-dir backend --port 8000
 | 后端单元/接口 | `pytest backend/tests` | 101 项 | 全通过 |
 | 端到端数据流 | `scripts/e2e_smoke.py` | 64 项检查 | PASS 64/64 |
 | 20 人并发压测 | `scripts/load_probe.py` | 14 项检查 | PASS 14/14 |
+| 真浏览器联调 | `scripts/browser_e2e.py` | 24 项检查 | PASS 24/24 |
 
-三条脚本都自起临时实例、数据写在临时根（`SCOUTING_DATA_ROOT`），**正式 `data/` 与 `uploads/` 零写入**，可以放心在开发机上反复跑。
+四条脚本都自起临时实例、数据写在临时根（`SCOUTING_DATA_ROOT`），**正式 `data/` 与 `uploads/` 零写入**，可以放心在开发机上反复跑。
+
+`browser_e2e.py` 不用 selenium/playwright：它直接驱动系统已装的 Edge（headless + CDP，标准库手写 WebSocket），所以**不新增任何依赖**。它验证的是真 JS 渲染后的 DOM —— 包括「你是谁」名字门、动态表单的 8 种题型控件、真实提交后的逐字段回读。
 
 压测实测数字（20 人同时提交是现场的核心场景）：
 

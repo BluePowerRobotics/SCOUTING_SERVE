@@ -1,4 +1,4 @@
-﻿@echo off
+@echo off
 chcp 65001 >nul
 setlocal EnableExtensions
 title 卸载每小时备份计划任务 - SCOUTING_SERVE

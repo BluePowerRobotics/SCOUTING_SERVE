@@ -1,7 +1,17 @@
-* text=auto eol=lf
-*.png binary
-*.jpg binary
-*.jpeg binary
-*.webp binary
-*.docx binary
-*.xlsx binary
+# 换行与编码：Windows 批处理必须是 CRLF，否则 cmd 会把一行拆成两半（实测 @echo off → 'ho'）
+*.bat           text eol=crlf
+*.cmd           text eol=crlf
+*.ps1           text eol=crlf
+
+# 本文件自身用 LF，避免自我转换
+.gitattributes  text eol=lf
+*.sh            text eol=lf
+
+# 前端构建产物与二进制资源不做换行转换
+*.png           binary
+*.jpg           binary
+*.jpeg          binary
+*.ico           binary
+*.woff          binary
+*.woff2         binary
+*.tar           binary

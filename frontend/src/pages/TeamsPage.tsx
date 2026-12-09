@@ -144,7 +144,8 @@ export function TeamsPage() {
       ) : null}
 
       <p className="field-hint">
-        队伍来自提交过的队号。这里只读；要补队名/城市，等后台好后再做（契约 §8 /admin 暂未实现）。
+        队伍来自提交过的队号。这一页只读；要导入队伍总表、改队名或标记我方/对手，去
+        <Link to="/admin">后台</Link>。
       </p>
     </PageShell>
   );

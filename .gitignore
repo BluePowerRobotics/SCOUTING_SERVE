@@ -9,6 +9,14 @@
 *.key
 ghtok.txt
 
+# ---- 隧道与部署密钥（cloudflared，绝不入库）----
+deploy/cloudflared/cloudflared.exe
+deploy/cloudflared/*.json
+deploy/cloudflared/*.yml
+!deploy/cloudflared/config.example.yml
+deploy/tunnel-url.txt
+deploy/*.local.*
+
 # ---- 数据库与备份 ----
 *.db
 *.sqlite
@@ -25,6 +33,13 @@ media/
 photos/
 data/
 !data/.gitkeep
+
+# ---- 第三方资料与团队协作状态 ----
+# FIRST 官方手册是第三方版权文件，只在本机留存，仓库里改存 docs/07 的规则摘要
+.agent-teams/
+docs/BIOBUZZ_Competition_Manual_V1*.pdf
+docs/_biobuzz_manual.txt
+docs/_raw_text.txt
 
 # ---- 运行时 ----
 __pycache__/

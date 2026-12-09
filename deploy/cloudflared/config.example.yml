@@ -1,0 +1,23 @@
+# Cloudflare Tunnel · 固定域名配置模板（方案 B）
+#
+# 用法：
+#   1. 复制本文件为 deploy/cloudflared/config.yml（改完的那个不进 Git）
+#   2. 把下面三处 TODO 换成你自己的值
+#   3. 启动：cloudflared.exe tunnel --config deploy\cloudflared\config.yml run
+#
+# 完整步骤见 deploy\公网接入配置指南.md §2
+# 或 docs\05-部署与现场手册.md §3
+#
+# 只有当你「买了域名 + 注册了 Cloudflare」时才需要这个文件。
+# 用临时隧道（方案 A）的话，直接双击 start-tunnel.bat 就够了，别看这里。
+
+tunnel: TODO-tunnel-id
+credentials-file: TODO-C:\Users\你\\.cloudflared\\TODO-tunnel-id.json
+
+ingress:
+  # 把 scout.你的域名 指向本机 8000
+  - hostname: TODO-scout.你的域名.xyz
+    service: http://127.0.0.1:8000
+
+  # 所有没匹配上的请求一律 404（安全默认值，别删）
+  - service: http_status:404

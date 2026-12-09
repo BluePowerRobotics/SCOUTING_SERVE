@@ -706,6 +706,8 @@ def main() -> int:
             log(f"  FAIL {item['id']} {item['title']}")
         if ck.failures():
             rc = 1
+        else:
+            rc = 0
         verdict = "PASS" if not ck.failures() else "FAIL"
         log(f"LOAD RESULT: {verdict} {ck.passed}/{total}" + ("" if not ck.failures() else f"（失败 {len(ck.failures())} 项）"))
 

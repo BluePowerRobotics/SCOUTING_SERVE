@@ -734,15 +734,30 @@ def section_teams(api: Api, ck: Checklist, state: dict[str, Any], tmp_db: Path) 
         note="注意：契约/口头常说的 /api/report/next-match 实际路径叫 /api/report/tactic",
     )
 
-    # --- 把「没有写入口」钉成可复现的现状 ---------------------------------
-    resp8 = api.call("PATCH", "/api/config/settings", json_body={"my_team_keys": ["19725"]})
-    resp9 = api.call("POST", "/api/config/settings", json_body={"my_team_keys": ["19725"]})
+    # --- 我方队号的读写入口（t6 已补，这里钉住它的行为）---------------------
+    resp8 = api.call("GET", "/api/config/settings")
+    resp9 = api.call("PATCH", "/api/config/settings", json_body={"my_team_keys": ["19725"]})
+    resp10 = api.call("POST", "/api/config/settings", json_body={"my_team_keys": ["19725"]})
+    body8 = resp8.json() or {}
     ck.check(
         "T63",
-        "现状钉住：PATCH/POST /api/config/settings 都不存在（404）→ 换队号没有 HTTP 入口",
-        resp8.status == 404 and resp9.status == 404,
-        "PATCH 404 & POST 404（等 captain 补设置端点后本项应改为 200）",
-        f"PATCH {describe(resp8, 120)} | POST {describe(resp9, 120)}",
+        "我方队号有 HTTP 读写入口：GET 200 带 my_team_keys，PATCH 200，POST 仍 404（只开放读写）",
+        resp8.status == 200
+        and isinstance(body8.get("my_team_keys"), list)
+        and resp9.status == 200
+        and resp10.status == 404,
+        "GET 200 + my_team_keys 数组 & PATCH 200 & POST 404",
+        f"GET {describe(resp8, 160)} | PATCH {describe(resp9, 120)} | POST {describe(resp10, 80)}",
+    )
+
+    # 非法队号必须被拒（现场手滑打错队号不能静默生效）
+    resp11 = api.call("PATCH", "/api/config/settings", json_body={"my_team_keys": ["abc"]})
+    ck.check(
+        "T64",
+        "改队号时非法队号被拒（400 TEAM_KEY_INVALID）",
+        resp11.status == 400 and "TEAM_KEY_INVALID" in json.dumps(resp11.json() or {}, ensure_ascii=False),
+        "400 且错误码 TEAM_KEY_INVALID",
+        describe(resp11, 160),
     )
 
 

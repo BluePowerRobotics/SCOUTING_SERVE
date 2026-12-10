@@ -109,6 +109,30 @@ def _client_meta(request: Request) -> tuple[str | None, str | None]:
     return ip, request.headers.get("user-agent")
 
 
+TACTICS_MATCH_LABEL = "战术组"
+
+
+def _require_known_match_label(conn: sqlite3.Connection, match_label: str) -> None:
+    """场上观察的场次名必须对得上赛程（D-112）。
+
+    赛程表为空时放行任意值：赛程 CSV 还没导入时场上仍要能随手记（降级路径）。
+    「战术组」是队内演练用的虚拟场次，不在赛程里也允许。
+    """
+    labels = {
+        str(row["match_label"])
+        for row in conn.execute("SELECT DISTINCT match_label FROM event_match").fetchall()
+        if row["match_label"]
+    }
+    if not labels or match_label in labels or match_label == TACTICS_MATCH_LABEL:
+        return
+    raise ApiError(
+        400,
+        "VALIDATION_ERROR",
+        f"赛程表里没有场次「{match_label}」：请从下拉框选已有场次；队内演练请选「{TACTICS_MATCH_LABEL}」",
+        "match_label",
+    )
+
+
 # ---------------------------------------------------------------------- POST /responses
 @router.post("/responses", status_code=201)
 def create_response(
@@ -129,6 +153,8 @@ def create_response(
     match_label = (body.match_label or "").strip() or None
     if form_type == "on_field" and not match_label:
         raise ApiError(400, "VALIDATION_ERROR", "现场记录必须先选场次（match_label）", "match_label")
+    if form_type == "on_field" and match_label is not None:
+        _require_known_match_label(conn, match_label)
 
     clean, flags = validate_payload(ctx.config, form_type, body.payload)
     if form_type == "on_field" and not clean:

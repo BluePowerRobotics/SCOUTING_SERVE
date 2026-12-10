@@ -41,6 +41,13 @@ CAN_SHOOT_FIELD = "can_shoot_large"
 DEFENSE_FIELD = "defense_rating"
 PATHS_FIELD = "paths"
 TAP_FIELD = "tap_points"
+
+# 简报的展示上限（超过时前端写「另有 N 条未显示」，不再静默截断）：
+# 赛前只看 5 条冲突容易漏掉真正打架的字段；路径/打点是场上信息，多留一些。
+TACTIC_PATHS_LIMIT = 20
+TACTIC_TAP_LIMIT = 30
+TACTIC_CONFLICTS_LIMIT = 10
+TACTIC_SUMMARIES_LIMIT = 10
 SUMMARY_FIELD = "summary"
 
 
@@ -335,18 +342,18 @@ def _opponent_payload(
     # 同一条答卷里可能塞了多条路径（paths 是数组），按 (match_label, submitter, 点集指纹)
     # 去重：赛场上多人各画一条是正常的，但同一人同一场重复导入会原样出现两次。
     seen_paths: set[tuple[str, str, str]] = set()
+    paths_total = 0
     for row in rows:
-        if len(paths) >= 10:
-            break
         # 契约形状 [{"points":[...]}] 与历史裸点数组都兼容（校验层已统一，但老数据可能还在）
         for points in extract_path_list(payload_of(row).get(PATHS_FIELD)):
-            if len(paths) >= 10:
-                break
             fingerprint = json.dumps(points, sort_keys=True, ensure_ascii=False)
             dedup_key = (str(row["match_label"] or ""), str(row["submitter"] or ""), fingerprint)
             if dedup_key in seen_paths:
                 continue
             seen_paths.add(dedup_key)
+            paths_total += 1
+            if len(paths) >= TACTIC_PATHS_LIMIT:
+                continue
             paths.append(
                 {
                     "match_label": row["match_label"],
@@ -359,17 +366,16 @@ def _opponent_payload(
     # 并且一场只有一份「关键位置图」，按记录人各画一张没有意义 —— 这里直接合并成一张图。
     tap_points: list[list[float]] = []
     tap_seen: set[str] = set()
+    tap_points_total = 0
     for row in rows:
         for point in extract_points(payload_of(row).get(TAP_FIELD)):
             fingerprint = json.dumps(point, sort_keys=True, ensure_ascii=False)
             if fingerprint in tap_seen:
                 continue
             tap_seen.add(fingerprint)
-            tap_points.append(point)
-            if len(tap_points) >= 12:
-                break
-        if len(tap_points) >= 12:
-            break
+            tap_points_total += 1
+            if len(tap_points) < TACTIC_TAP_LIMIT:
+                tap_points.append(point)
 
     raw_conflicts = field_conflicts(
         [{"payload": payload_of(row), "submitter": row["submitter"]} for row in rows]
@@ -389,12 +395,17 @@ def _opponent_payload(
         {"text": text, "count": len(set(submitters))}
         for text, submitters in sorted(
             summary_buckets.items(), key=lambda item: (-len(set(item[1])), item[0])
-        )[:5]
+        )[:TACTIC_SUMMARIES_LIMIT]
     ]
 
-    # 真矛盾优先占前 5 个名额：merged 的条目只是「有人看得更全」，不该挤掉打架的字段。
+    # 真矛盾优先占名额：merged 的条目只是「有人看得更全」，不该挤掉打架的字段。
+    # 越界值（如 auto_tips 填了 7，字段声明是 0–3）不能进「多人填写不一致」：
+    # 均值早已按 bounds 剔除，矛盾块却原样列出，于是同一页出现「标签写 0–3、票数写 7」，
+    # 队员会以为表格或字段说明错了。这里先整条丢弃并计数、再截断，交由前端注明余量。
     real = [item for item in raw_conflicts if not item.get("merged")]
     merged = [item for item in raw_conflicts if item.get("merged")]
+    ordered_conflicts, out_of_range_conflicts = _drop_out_of_range_conflicts(real + merged, bounds)
+    conflicts_total = len(ordered_conflicts)
     conflicts = [
         {
             "field": item["field"],
@@ -402,12 +413,8 @@ def _opponent_payload(
             "counts": item["counts"],
             **({"merged": True} if item.get("merged") else {}),
         }
-        for item in (real + merged)[:5]
+        for item in ordered_conflicts[:TACTIC_CONFLICTS_LIMIT]
     ]
-    # 越界值（如 auto_tips 填了 7，字段声明是 0–3）不能进「多人填写不一致」：
-    # 均值早已按 bounds 剔除，矛盾块却原样列出，于是同一页出现「标签写 0–3、票数写 7」，
-    # 队员会以为表格或字段说明错了。这里把越界取值整条丢弃并计数，交由前端注明。
-    conflicts, out_of_range_conflicts = _drop_out_of_range_conflicts(conflicts, bounds)
     return {
         "team_key": team_key,
         "team_name": team_row["team_name"] if team_row else None,
@@ -433,6 +440,11 @@ def _opponent_payload(
         # 赛前判断可信度看的是前者，所以单独给出去重后的场次数。
         "matches_seen": len({str(row["match_label"]) for row in rows if row["match_label"]}),
         "summaries": summaries,
+        # 超出展示上限的条数：前端据此写「另有 N 条未显示」，不再静默截断。
+        "paths_total": paths_total,
+        "tap_points_total": tap_points_total,
+        "conflicts_total": conflicts_total,
+        "summaries_total": len(summary_buckets),
         "profile": payload_of(conn.execute(
             """
             SELECT * FROM raw_response

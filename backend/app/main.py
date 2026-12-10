@@ -41,6 +41,31 @@ from .state import AppState
 DEFAULT_ENV = "dev"
 
 
+class _BenignDisconnectFilter(logging.Filter):
+    """客户端超时断连不是服务端故障：WinError 10054（连接被重置）不进日志。
+
+    压力测试里 2 秒超时的客户端会留下一行 ConnectionResetError 回调栈，
+    信息量低还容易被误判成「服务端崩了」，这里按 D-112 统一滤掉。
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        exc = record.exc_info[1] if record.exc_info else None
+        if not isinstance(exc, ConnectionResetError):
+            return True
+        return 10054 not in (getattr(exc, "winerror", None), getattr(exc, "errno", None))
+
+
+def install_log_filters() -> None:
+    """把良性断连从 asyncio / uvicorn 日志里滤掉（幂等：重复调用不会叠加过滤器）。"""
+    for name in ("asyncio", "uvicorn.error"):
+        logger = logging.getLogger(name)
+        if not any(isinstance(item, _BenignDisconnectFilter) for item in logger.filters):
+            logger.addFilter(_BenignDisconnectFilter())
+
+
+install_log_filters()
+
+
 def _resolve_env() -> str:
     raw = (os.environ.get("APP_ENV") or DEFAULT_ENV).strip().lower()
     return raw if raw in ("prod", "dev") else DEFAULT_ENV

@@ -72,6 +72,19 @@ function saveLastMatchLabel(label: string) {
   }
 }
 
+/** 档案「最后更新」时间：ISO 串 → 本地「MM-DD HH:MM」。 */
+function formatUpdatedAt(value: string): string {
+  if (!value) return '';
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return parsed.toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 /** 场上观察的「当前场次」：本场结束 = 下一场开始前 10 秒（与后端 repo.next_own_match 同一规则）。 */
 const MATCH_END_BUFFER_MS = 10_000;
 const DEFAULT_MATCH_MINUTES_MS = 6 * 60 * 1000;
@@ -593,6 +606,18 @@ export function FormPage({ formType }: FormPageProps) {
       return;
     }
 
+    // 场下沟通是「一队一份」：编辑态提交会合并进同一行。现场多人轮着填时，
+    // 先提醒一次「你正在改谁的档案」，避免队友的记录被静默覆盖（D-112）。
+    // 同一个人改自己上次填的档案不再弹窗，省一秒。
+    if (formType === 'off_field' && editingId !== null && prefillInfo?.submitter !== member) {
+      const who = prefillInfo?.submitter || '队友';
+      const when = prefillInfo?.at ? formatUpdatedAt(prefillInfo.at) : '';
+      const confirmed = window.confirm(
+        `本队档案最后由 ${who}${when ? ` 于 ${when}` : ''} 更新。\n继续提交会覆盖同名字段（不会新建记录），确定吗？`,
+      );
+      if (!confirmed) return;
+    }
+
     setFormError('');
     const payload = buildPayload(fields, values, {
       // 场下沟通编辑态：显式 null 把清空的题改回「未观察」（D-084）
@@ -941,7 +966,7 @@ export function FormPage({ formType }: FormPageProps) {
                   type="text"
                   autoComplete="off"
                   enterKeyHint="next"
-                  placeholder="例：练习赛2、Q-6"
+                  placeholder="例：练习赛 2、战术组"
                   value={matchLabel}
                   disabled={submitting}
                   data-testid="match-label"
@@ -958,7 +983,10 @@ export function FormPage({ formType }: FormPageProps) {
                   {matchLabel !== currentMatch.match_label ? '（已改选其它场次）' : ''}
                 </p>
               ) : null}
-              <p className="field-hint">按「本场结束 = 下一场开始前 10 秒」自动推进；赛程没导入也能手输。</p>
+              <p className="field-hint">
+                按「本场结束 = 下一场开始前 10 秒」自动推进；手输的场次必须是赛程里已有的
+                （队内演练填「战术组」；赛程没导入时才会放行任意场次名）。
+              </p>
             </div>
           ) : null}
         </section>
@@ -972,8 +1000,9 @@ export function FormPage({ formType }: FormPageProps) {
             ) : null}
             {prefillInfo ? (
               <div className="banner banner-info" data-testid="prefill-banner">
-                已载入 {prefillInfo.submitter} 之前填的档案
-                {prefillInfo.at ? `（${prefillInfo.at}）` : ''}。直接改就行，提交会更新同一份，不会新建。
+                本队档案最后由 {prefillInfo.submitter}
+                {prefillInfo.at ? ` 于 ${formatUpdatedAt(prefillInfo.at)}` : ''} 更新。
+                直接改就行，提交前会再确认一次，不会新建记录。
               </div>
             ) : null}
             {prefillState === 'error' ? (

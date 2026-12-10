@@ -561,6 +561,9 @@ function OpponentCard({
   // 这里必须写出来，否则队员会以为记录被吞了。
   const outOfRangeConflicts =
     typeof opponent.out_of_range_conflicts === 'number' ? opponent.out_of_range_conflicts : 0;
+  const conflictsTotal =
+    typeof opponent.conflicts_total === 'number' ? opponent.conflicts_total : conflicts.length;
+  const hiddenConflicts = Math.max(0, conflictsTotal - conflicts.length);
   const rawPaths = Array.isArray(opponent.paths?.on_field) ? opponent.paths.on_field : [];
   // 同一人同一场可能画了多条路径（一次记录里存多段）。前端按「场次 + 记录人」归成一组，
   // 组内再编号，避免 6 条路径全被叫成「1」「2」「3」让人以为重复录入了。
@@ -577,11 +580,13 @@ function OpponentCard({
     }
     return order.map((key) => ({ key, items: buckets.get(key)! }));
   }, [rawPaths]);
-  // 最多画 4 组路径。实测某队有 7 组，画满一屏后要往下滚很久才看得到场下档案；
-  // 赛前只来得及看「谁怎么跑」，第 5 组之后的信息价值远低于被挤下去的内容。
-  const MAX_PATH_GROUPS = 4;
+  // 最多画 6 组路径。赛前只来得及看「谁怎么跑」，后面的组信息价值低于被挤下去的内容；
+  // 但截断必须写出来（D-112：不再静默消失）。
+  const MAX_PATH_GROUPS = 6;
   const visiblePathGroups = pathGroups.slice(0, MAX_PATH_GROUPS);
-  const hiddenPathGroups = pathGroups.length - visiblePathGroups.length;
+  const pathsTotal = typeof opponent.paths_total === 'number' ? opponent.paths_total : rawPaths.length;
+  const shownPaths = visiblePathGroups.reduce((sum, group) => sum + group.items.length, 0);
+  const hiddenPaths = Math.max(0, pathsTotal - shownPaths);
   const photos: TacticImageItem[] = Array.isArray(opponent.image_items) && opponent.image_items.length
     ? opponent.image_items
     : (Array.isArray(opponent.images) ? opponent.images : []).map((relPath) => ({ rel_path: relPath }));
@@ -599,8 +604,14 @@ function OpponentCard({
   const summaries = Array.isArray(opponent.summaries)
     ? opponent.summaries.filter((item) => item && typeof item.text === 'string' && item.text.trim())
     : [];
+  const summariesTotal =
+    typeof opponent.summaries_total === 'number' ? opponent.summaries_total : summaries.length;
+  const hiddenSummaries = Math.max(0, summariesTotal - summaries.length);
   // tap_points 是扁平点集 [[x,y],...]，不是「路径数组」，所以整块交给 sanitizePoints 一次。
-  const tapPoints = Array.isArray(opponent.tap_points) ? sanitizePoints(opponent.tap_points).slice(0, 12) : [];
+  const tapPoints = Array.isArray(opponent.tap_points) ? sanitizePoints(opponent.tap_points).slice(0, 30) : [];
+  const tapPointsTotal =
+    typeof opponent.tap_points_total === 'number' ? opponent.tap_points_total : tapPoints.length;
+  const hiddenTapPoints = Math.max(0, tapPointsTotal - tapPoints.length);
   // 老接口没有 matches_seen，退回用记录数，至少不会显示「看过 0 场」。
   const matchesSeen = Number.isFinite(opponent.matches_seen)
     ? opponent.matches_seen
@@ -693,6 +704,9 @@ function OpponentCard({
               </li>
             ))}
           </ul>
+          {hiddenSummaries > 0 ? (
+            <p className="tactic-muted">另有 {hiddenSummaries} 条总结未显示。</p>
+          ) : null}
         </section>
       ) : null}
 
@@ -769,6 +783,11 @@ function OpponentCard({
               另有 {outOfRangeConflicts} 个超出该字段允许范围的填法未列出（已不计入统计）。
             </p>
           ) : null}
+          {hiddenConflicts > 0 ? (
+            <p className="tactic-conflict-note">
+              另有 {hiddenConflicts} 个冲突字段未显示（优先列出真矛盾，其次是多人合并观察）。
+            </p>
+          ) : null}
         </div>
       ) : null}
 
@@ -808,8 +827,10 @@ function OpponentCard({
                 groupIndex={groupIndex}
               />
             ))}
-            {hiddenPathGroups > 0 ? (
-              <p className="tactic-muted">另有 {hiddenPathGroups} 组路径未显示（空间有限，优先看前 4 组）。</p>
+            {hiddenPaths > 0 ? (
+              <p className="tactic-muted">
+                另有 {hiddenPaths} 条路径未显示（空间有限，先看前 {visiblePathGroups.length} 组）。
+              </p>
             ) : null}
           </div>
         ) : (
@@ -819,7 +840,12 @@ function OpponentCard({
       <section className="tactic-block" aria-labelledby={`taps-${opponent.team_key}`}>
         <h4 id={`taps-${opponent.team_key}`}>关键位置</h4>
         {tapPoints.length ? (
-          <TapSketch points={tapPoints} label={`${teamName || opponent.team_key} 的关键位置打点`} />
+          <>
+            <TapSketch points={tapPoints} label={`${teamName || opponent.team_key} 的关键位置打点`} />
+            {hiddenTapPoints > 0 ? (
+              <p className="tactic-muted">另有 {hiddenTapPoints} 个打点未显示。</p>
+            ) : null}
+          </>
         ) : (
           <p className="tactic-muted">还没有打点记录。</p>
         )}

@@ -224,3 +224,29 @@ def test_refill_missing_response(api, client):
     _teams(api)
     resp = client.post("/api/responses/424242/refill", json={})
     assert resp.status_code == 404
+
+
+def test_on_field_match_label_must_exist_in_schedule(api, client):
+    """D-112：赛程导入后，场次名必须对得上赛程；队内演练用「战术组」例外。"""
+    _teams(api)
+    api.import_matches([("Q-1", "1", "2099-12-10 09:00", "19725", "", "20001", "")])
+
+    ok = api.on_field("20001", "Q-1", {"teleop_score": 100})
+    assert ok.status_code == 201, ok.text
+
+    drills = api.on_field("20001", "战术组", {"teleop_score": 100})
+    assert drills.status_code == 201, drills.text
+
+    typo = api.on_field("20001", "Q-404", {"teleop_score": 100}, check=False)
+    assert typo.status_code == 400, typo.text
+    error = typo.json()["error"]
+    assert error["code"] == "VALIDATION_ERROR"
+    assert error["field"] == "match_label"
+    assert "Q-404" in error["message"]
+
+
+def test_on_field_match_label_free_form_before_schedule_import(api, client):
+    """赛程还没导入时保留手输场次名的降级路径（D-112）。"""
+    _teams(api)
+    resp = api.on_field("20001", "Q-6", {"teleop_score": 100})
+    assert resp.status_code == 201, resp.text

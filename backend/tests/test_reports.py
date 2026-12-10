@@ -180,3 +180,23 @@ def test_tactic_by_match_label(api, client):
     assert "Q-404" in missing.json()["error"]["message"]
 
 
+def test_tactic_summaries_capped_but_total_reported(api, client):
+    """D-112：总结最多列 10 条，但 summaries_total 给出真实条数，前端写「另有 N 条」。"""
+    _seed(api)
+    api.import_matches([("Q-1", "1", "2099-12-10 09:00", "19725", "", "20001", "")])
+    for index in range(12):
+        api.on_field(
+            "20001",
+            "Q-1",
+            {"summary": f"观察 {index}"},
+            submitter=f"队员{index:02d}",
+        )
+
+    opponent = client.get("/api/report/tactic").json()["opponents"][0]
+    assert len(opponent["summaries"]) == 10
+    assert opponent["summaries_total"] == 12
+    assert opponent["paths_total"] == 0
+    assert opponent["tap_points_total"] == 0
+    assert opponent["conflicts_total"] == 0
+
+

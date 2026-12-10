@@ -188,6 +188,12 @@ export interface TacticPath {
   submitter?: string | null;
 }
 
+export interface TacticSummaryItem {
+  text: string;
+  /** 有几个人写过这句话（同一人重复填只算一票）。 */
+  count: number;
+}
+
 export interface TacticOpponent {
   team_key: string;
   team_name?: string | null;
@@ -197,6 +203,12 @@ export interface TacticOpponent {
   paths?: { on_field?: TacticPath[] };
   conflicts?: TacticConflict[];
   profile?: Record<string, unknown>;
+  /** 去重后的「看过几场」，与 record_count（记录条数）不是一回事。 */
+  matches_seen?: number | null;
+  /** 现场一句话总结，按被多少人写过排序。 */
+  summaries?: TacticSummaryItem[];
+  /** 关键位置打点（合并后的去重点集，最多 12 个）。 */
+  tap_points?: NormPoint[];
 }
 
 /** 我方队号与同场队伍的关系：self=我方，ally=同盟（同色），opponent=对手（异色）。 */

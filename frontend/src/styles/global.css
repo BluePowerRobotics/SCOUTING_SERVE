@@ -2320,6 +2320,39 @@ select.text-input {
   border-bottom: 1px dashed var(--line);
 }
 
+/* 现场一句话：赛前最想先看到的东西，排在档案前面，字号略大于正文。 */
+.tactic-summaries {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tactic-summaries li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-2, rgba(255, 255, 255, 0.04));
+}
+
+.tactic-summary-text {
+  color: var(--ink);
+  font-size: 17px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.tactic-summary-count {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 14px;
+}
+
 .tactic-profile-row:last-child {
   border-bottom: 0;
 }

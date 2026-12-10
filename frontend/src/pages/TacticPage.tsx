@@ -573,6 +573,15 @@ function OpponentCard({
   const fieldPhotos = photos.filter(
     (photo) => !photo.rel_path || !profilePhotoPaths.has(photo.rel_path),
   );
+  const summaries = Array.isArray(opponent.summaries)
+    ? opponent.summaries.filter((item) => item && typeof item.text === 'string' && item.text.trim())
+    : [];
+  // tap_points 是扁平点集 [[x,y],...]，不是「路径数组」，所以整块交给 sanitizePoints 一次。
+  const tapPoints = Array.isArray(opponent.tap_points) ? sanitizePoints(opponent.tap_points).slice(0, 12) : [];
+  // 老接口没有 matches_seen，退回用记录数，至少不会显示「看过 0 场」。
+  const matchesSeen = Number.isFinite(opponent.matches_seen)
+    ? opponent.matches_seen
+    : capabilities.record_count;
 
   const teamName = opponent.team_name?.trim() || '';
 
@@ -620,11 +629,25 @@ function OpponentCard({
           <small>满分 10</small>
         </div>
         <div className="tactic-stat">
-          <dt>记录数</dt>
-          <dd>{formatCount(capabilities.record_count)}</dd>
-          <small>场观察</small>
+          <dt>看过几场</dt>
+          <dd>{formatCount(matchesSeen)}</dd>
+          <small>{formatCount(capabilities.record_count)} 份记录</small>
         </div>
       </dl>
+
+      {summaries.length ? (
+        <section className="tactic-block" aria-labelledby={`summary-${opponent.team_key}`}>
+          <h4 id={`summary-${opponent.team_key}`}>现场一句话</h4>
+          <ul className="tactic-summaries">
+            {summaries.map((item) => (
+              <li key={item.text}>
+                <span className="tactic-summary-text">{item.text}</span>
+                {item.count > 1 ? <span className="tactic-summary-count">{item.count} 人</span> : null}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       <section className="tactic-block" aria-labelledby={`profile-${opponent.team_key}`}>
         <h4 id={`profile-${opponent.team_key}`}>场下档案</h4>
@@ -739,7 +762,37 @@ function OpponentCard({
           <p className="tactic-muted">还没有路径记录。</p>
         )}
       </section>
+      <section className="tactic-block" aria-labelledby={`taps-${opponent.team_key}`}>
+        <h4 id={`taps-${opponent.team_key}`}>关键位置</h4>
+        {tapPoints.length ? (
+          <TapSketch points={tapPoints} label={`${teamName || opponent.team_key} 的关键位置打点`} />
+        ) : (
+          <p className="tactic-muted">还没有打点记录。</p>
+        )}
+      </section>
     </article>
+  );
+}
+
+/** 关键位置打点：一场只有一张图，把所有人的点合并画在同一张场地图上。 */
+function TapSketch({ points, label }: { points: NormPoint[]; label: string }) {
+  return (
+    <figure className="tactic-path">
+      <div className="tactic-path-canvas">
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label={label}>
+          <image href={FIELD_IMAGE_URL} x="0" y="0" width="100" height="100" preserveAspectRatio="none" />
+          {points.map(([x, y], index) => (
+            <g key={`${x}-${y}-${index}`}>
+              <circle cx={x * 100} cy={y * 100} r="3.2" fill="rgba(255,255,255,0.9)" />
+              <circle cx={x * 100} cy={y * 100} r="2" fill={PATH_COLORS[index % PATH_COLORS.length]} />
+            </g>
+          ))}
+        </svg>
+      </div>
+      <figcaption className="tactic-path-caption">
+        <span>{points.length} 个关键位置</span>
+      </figcaption>
+    </figure>
   );
 }
 

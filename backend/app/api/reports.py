@@ -17,7 +17,7 @@ from typing import Any, Iterable
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 
-from ..core.validation import extract_path_list
+from ..core.validation import extract_path_list, extract_points
 from ..db.repo import (
     field_conflicts,
     match_relation,
@@ -39,6 +39,8 @@ AUTO_BALLS_FIELD = "auto_balls"
 CAN_SHOOT_FIELD = "can_shoot_large"
 DEFENSE_FIELD = "defense_rating"
 PATHS_FIELD = "paths"
+TAP_FIELD = "tap_points"
+SUMMARY_FIELD = "summary"
 
 
 def _numbers(
@@ -311,9 +313,44 @@ def _opponent_payload(
                     "submitter": row["submitter"],
                 }
             )
+    # 关键位置打点（tap_points）：492/580 条记录都填了，但此前完全没进简报。
+    # tap_points 是**单个点集**（{"points":[...]}），不是路径数组，所以用 extract_points，
+    # 并且一场只有一份「关键位置图」，按记录人各画一张没有意义 —— 这里直接合并成一张图。
+    tap_points: list[list[float]] = []
+    tap_seen: set[str] = set()
+    for row in rows:
+        for point in extract_points(payload_of(row).get(TAP_FIELD)):
+            fingerprint = json.dumps(point, sort_keys=True, ensure_ascii=False)
+            if fingerprint in tap_seen:
+                continue
+            tap_seen.add(fingerprint)
+            tap_points.append(point)
+            if len(tap_points) >= 12:
+                break
+        if len(tap_points) >= 12:
+            break
+
     raw_conflicts = field_conflicts(
         [{"payload": payload_of(row), "submitter": row["submitter"]} for row in rows]
     )
+    # 「一句话总结」是全场信息密度最高的字段，但它在 CONFLICT_EXCLUDE 里（自由文本不该比冲突），
+    # 于是从来没有进过简报。这里单独收一遍：同一个人重复填同一句只算一票。
+    summary_buckets: dict[str, list[str]] = {}
+    for row in rows:
+        text = payload_of(row).get(SUMMARY_FIELD)
+        if not isinstance(text, str):
+            continue
+        text = text.strip()
+        if not text:
+            continue
+        summary_buckets.setdefault(text, []).append(str(row["submitter"] or ""))
+    summaries = [
+        {"text": text, "count": len(set(submitters))}
+        for text, submitters in sorted(
+            summary_buckets.items(), key=lambda item: (-len(set(item[1])), item[0])
+        )[:5]
+    ]
+
     # 真矛盾优先占前 5 个名额：merged 的条目只是「有人看得更全」，不该挤掉打架的字段。
     real = [item for item in raw_conflicts if not item.get("merged")]
     merged = [item for item in raw_conflicts if item.get("merged")]
@@ -342,7 +379,12 @@ def _opponent_payload(
             "record_count": stats["record_count"],
         },
         "paths": {"on_field": paths},
+        "tap_points": tap_points,
         "conflicts": conflicts,
+        # 「看过几场」≠「记录数」：一场可能 5 个人填，也可能 1 个人填 3 遍。
+        # 赛前判断可信度看的是前者，所以单独给出去重后的场次数。
+        "matches_seen": len({str(row["match_label"]) for row in rows if row["match_label"]}),
+        "summaries": summaries,
         "profile": payload_of(conn.execute(
             """
             SELECT * FROM raw_response

@@ -1245,19 +1245,23 @@ def section_reports(api: Api, ck: Checklist, state: dict[str, Any], tmp_db: Path
         hint="backend/app/api/reports.py:42-53 _numbers 先看 key 是否存在；缺字段的行不进分母",
     )
 
+    # 越界值（999 分 / 999 球）超出 forms.json 的 max，**不进均值**：
+    # 一条 9999 分能把场均从 311 抬到 1387，所以 bounds 之外的值必须剔除。
+    # 但记录本身照常入库（契约 §3：越界不拒绝，只 flagged），所以 record_count 仍是 1。
     expect_20003 = {
-        "avg_score": 999.0, "avg_score_n": 1,
-        "avg_auto_balls": 999.0, "avg_auto_balls_n": 1,
+        "avg_score": None, "avg_score_n": 0,
+        "avg_auto_balls": None, "avg_auto_balls_n": 0,
         "can_shoot_large": None, "can_shoot_large_sample_n": 0,
         "avg_defense": None, "avg_defense_n": 0,
         "record_count": 1,
     }
     ck.check(
         "T41",
-        "20003 越界样本照常计入（999 均值/ n=1，未填字段是 null 而不是 0）",
+        "20003 越界样本不进均值（999 超 max 被剔除，record_count 仍为 1）",
         resp.status == 200 and pick(ON_OOR_TEAM, expect_20003) == expect_20003,
         expect_20003,
         pick(ON_OOR_TEAM, expect_20003),
+        hint="backend/app/api/reports.py:60-73 _numbers 按 forms.json 的 min/max 剔除越界值",
     )
 
     empty_teams = [DIRECT_TEAM, PROBE_TEAM, OFF_TEAM]

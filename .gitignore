@@ -11,6 +11,7 @@ ghtok.txt
 
 # ---- 隧道与部署密钥（cloudflared，绝不入库）----
 deploy/cloudflared/cloudflared.exe
+deploy/cloudflared/*.msi
 deploy/cloudflared/*.json
 deploy/cloudflared/*.yml
 !deploy/cloudflared/config.example.yml

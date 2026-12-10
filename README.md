@@ -134,7 +134,7 @@ python -m uvicorn app.main:app --app-dir backend --port 8000
 2. **不单干** —— 按模块拆 agent 并行，接口先行；`backend/`、`frontend/`、`scripts/` 各归其主。
 3. **接口不可篡改** —— 严格遵守 `docs/03`；未实现必须标 `TODO(未实现)`。
 4. **以文字验证为主** —— 用日志、断言、HTTP 响应文本自证，非必要不截图。
-5. **每次任务一个 commit**，标题中文、动词开头。
+5. **每次任务一个 commit，并当场 push**，标题中文、动词开头。**commit 完立刻 `git push origin main`，不许攒**——远端落后等于用户看到的还是旧代码。
 6. **只有 Captain 执行 commit**，避免多 agent 抢 `index.lock`。
 
 ## 开源与许可

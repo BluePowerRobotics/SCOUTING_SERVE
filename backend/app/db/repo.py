@@ -245,6 +245,9 @@ def field_conflicts(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
             {
                 "field": key,
                 "values": [json.loads(token) for token in values],
+                # 与 values 等长：每个取值分别被几个（去重后的）人填过，
+                # 让简报能说「3 人说是 / 1 人说否」，而不是只列一串取值。
+                "counts": [len(set(values[token])) for token in values],
                 "submitters": [submitter for token in values for submitter in values[token]],
             }
         )

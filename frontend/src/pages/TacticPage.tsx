@@ -679,9 +679,20 @@ function formatConflictValues(
 ): string {
   const values = Array.isArray(conflict.values) ? conflict.values : [];
   const field = fieldMap.get(conflict.field);
-  return values.length
-    ? values.map((value) => formatConflictValue(value, field)).join(' / ')
-    : '—';
+  if (!values.length) return '—';
+  // counts 是后端按值分组后的真实票数（与 values 等长），有了它才看得出哪个说法占多数。
+  const counts = Array.isArray(conflict.counts) ? conflict.counts : [];
+  const rows = values.map((value, index) => ({
+    text: formatConflictValue(value, field),
+    votes: typeof counts[index] === 'number' ? (counts[index] as number) : null,
+  }));
+  // 票多的排前面：赛场上只有几秒钟，第一个值就该是多数人的判断。
+  rows.sort((a, b) => (b.votes ?? 0) - (a.votes ?? 0));
+  // 分隔符用「、」而不是「/」：选项 label 自己可能含斜杠（如「没动 / 停在原地」），
+  // 用斜杠分隔会让人分不清哪个斜杠是分隔符。
+  return rows
+    .map((row) => (row.votes === null ? row.text : `${row.text}（${row.votes} 人）`))
+    .join('、');
 }
 
 /* ------------------------------------------------------------------ */

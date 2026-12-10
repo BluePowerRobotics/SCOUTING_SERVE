@@ -173,6 +173,8 @@ export interface TacticConflict {
   field: string;
   values: unknown[];
   submitters?: string[];
+  /** 与 values 等长的票数，说明每个取值被几个人填过（后端按 submitter 去重计数）。 */
+  counts?: number[];
 }
 
 export interface TacticPath {

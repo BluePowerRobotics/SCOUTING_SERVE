@@ -273,7 +273,7 @@ def _opponent_payload(conn: sqlite3.Connection, team_key: str) -> dict[str, Any]
                 }
             )
     conflicts = [
-        {"field": item["field"], "values": item["values"]}
+        {"field": item["field"], "values": item["values"], "counts": item["counts"]}
         for item in field_conflicts([{"payload": payload_of(row), "submitter": row["submitter"]} for row in rows])[:5]
     ]
     return {

@@ -16,7 +16,8 @@ def test_reload_config_ok(api, client):
     assert body["config_ver"] == "0.1.0"
     assert body["forms_count"] == 3
     assert set(body["form_types"]) == {"on_field", "off_field", "direct"}
-    assert body["members_count"] == 8
+    # 队员人数来自 config/members.json，会随队伍规模变化，不写死具体值
+    assert body["members_count"] >= 1
     assert body["reloaded_at"]
 
 

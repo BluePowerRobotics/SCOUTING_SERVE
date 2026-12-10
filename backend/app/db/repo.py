@@ -51,6 +51,40 @@ def opponents_of(match_row: sqlite3.Row, mine: Iterable[str]) -> list[str]:
     return result
 
 
+def match_relation(match_row: sqlite3.Row, mine: Iterable[str]) -> dict[str, str]:
+    """每支参赛队与本方的阵营关系（D-027 修正）。
+
+    FTC 是 2v2：同色（红红 / 蓝蓝）是**同盟**，异色才是**对手**。
+    早先 ``opponents_of`` 把「不在 my_team_keys 里」的全当对手，
+    导致战术简报把红 2 的队友也标成「对手」。
+    """
+    mine_set = set(mine)
+    relation: dict[str, str] = {}
+    for slot in ("red_1", "red_2", "blue_1", "blue_2"):
+        key = match_row[slot]
+        if not key:
+            continue
+        relation.setdefault(key, "ally" if key in mine_set else "unknown")
+    # 先定我方所在的颜色，再把同色未定的抬成同盟、异色未定的定为对手
+    my_colors = {
+        color
+        for color in ("red", "blue")
+        if any(match_row[f"{color}_{i}"] in mine_set for i in (1, 2))
+    }
+    for slot in ("red_1", "red_2", "blue_1", "blue_2"):
+        key = match_row[slot]
+        if not key:
+            continue
+        color = slot.split("_")[0]
+        if key in mine_set:
+            relation[key] = "self"
+        elif color in my_colors:
+            relation[key] = "ally"
+        else:
+            relation[key] = "opponent"
+    return relation
+
+
 def current_profile_row(conn: sqlite3.Connection, team_key: str) -> sqlite3.Row | None:
     """D-074：off_field 的「当前档案」= 该队最新的非作废 off_field 行。"""
     return conn.execute(

@@ -19,6 +19,7 @@ from fastapi.responses import Response
 from ..core.validation import extract_path_list
 from ..db.repo import (
     field_conflicts,
+    match_relation,
     my_team_keys,
     next_own_match,
     opponents_of,
@@ -307,9 +308,18 @@ def tactic_report(conn: sqlite3.Connection = Depends(get_db)) -> dict[str, Any]:
                 else "app_config.my_team_keys 为空，无法判断哪场是我方比赛"
             ),
         }
-    opponent_keys = opponents_of(match_row, mine)
+    relation = match_relation(match_row, mine)
+    # FTC 2v2：同色是同盟，异色才是对手。opponents 只放真对手（D-027 修正）。
+    opponent_keys = [key for key, rel in relation.items() if rel == "opponent"]
+    ally_keys = [key for key, rel in relation.items() if rel == "ally"]
     schedule = match_dict(match_row)
     return {
-        "next_match": {**schedule, "opponents": opponent_keys},
+        "next_match": {
+            **schedule,
+            "opponents": opponent_keys,
+            "allies": ally_keys,
+            "relation": relation,
+        },
         "opponents": [_opponent_payload(conn, key) for key in opponent_keys],
+        "allies": [_opponent_payload(conn, key) for key in ally_keys],
     }

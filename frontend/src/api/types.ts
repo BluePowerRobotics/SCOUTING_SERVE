@@ -192,6 +192,9 @@ export interface TacticOpponent {
   profile?: Record<string, unknown>;
 }
 
+/** 我方队号与同场队伍的关系：self=我方，ally=同盟（同色），opponent=对手（异色）。 */
+export type TacticRelation = 'self' | 'ally' | 'opponent';
+
 export interface TacticNextMatch {
   match_label?: string | null;
   match_no?: number | null;
@@ -201,12 +204,15 @@ export interface TacticNextMatch {
   blue_1?: string | null;
   blue_2?: string | null;
   opponents?: string[];
+  allies?: string[];
+  relation?: Record<string, TacticRelation>;
   [key: string]: unknown;
 }
 
 export interface TacticReport {
   next_match: TacticNextMatch | null;
   opponents?: TacticOpponent[];
+  allies?: TacticOpponent[];
   note?: string;
   [key: string]: unknown;
 }

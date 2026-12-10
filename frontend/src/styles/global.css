@@ -2204,6 +2204,20 @@ select.text-input {
   font-weight: 700;
 }
 
+/* 同色队友：绿色系，和「对手」的黄标签一眼能分开 */
+.tactic-card-tag-ally {
+  border-color: #a8d5b5;
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+/* 我方自己：深蓝底白字，最醒目 */
+.tactic-card-tag-self {
+  border-color: var(--blue-800);
+  background: var(--blue-800);
+  color: #fff;
+}
+
 .tactic-stats {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

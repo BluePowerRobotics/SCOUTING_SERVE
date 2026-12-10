@@ -10,6 +10,7 @@ import type {
   TacticNextMatch,
   TacticOpponent,
   TacticPath,
+  TacticRelation,
   TacticReport,
 } from '../api/types';
 import { PageShell } from '../components/PageShell';
@@ -221,6 +222,19 @@ export function TacticPage() {
     () => (Array.isArray(data?.opponents) ? data.opponents : []),
     [data],
   );
+  const allies = useMemo(
+    () => (Array.isArray(data?.allies) ? data.allies : []),
+    [data],
+  );
+  const relationMap = useMemo(
+    () => (data?.next_match?.relation ?? {}) as Record<string, TacticRelation>,
+    [data],
+  );
+  /** 后端没给关系时按分区兜底：opponents 区默认对手，allies 区默认同盟。 */
+  const relationOf = useCallback(
+    (teamKey: string, fallback: TacticRelation): TacticRelation => relationMap[teamKey] ?? fallback,
+    [relationMap],
+  );
 
   const actions = (
     <div className="tactic-topbar-actions">
@@ -275,6 +289,7 @@ export function TacticPage() {
                     <OpponentCard
                       key={opponent.team_key}
                       opponent={opponent}
+                      relation={relationOf(opponent.team_key, 'opponent')}
                       fieldMap={fieldMap}
                       onPreview={(src, alt) => setPreview({ src, alt })}
                     />
@@ -287,6 +302,29 @@ export function TacticPage() {
                 <Link to="/admin">/admin</Link> 检查队伍和赛程。
               </div>
             )}
+
+            {allies.length ? (
+              <section className="tactic-opponents" aria-labelledby="tactic-allies-title">
+                <div className="tactic-section-head">
+                  <h2 id="tactic-allies-title">同盟情报</h2>
+                  <span className="tactic-section-count">{allies.length} 队</span>
+                </div>
+                <p className="field-hint">
+                  同色队友。开赛前对一下自动阶段路线，避免抢同一个得分点。
+                </p>
+                <div className="tactic-opponent-grid" data-testid="tactic-allies">
+                  {allies.map((ally) => (
+                    <OpponentCard
+                      key={ally.team_key}
+                      opponent={ally}
+                      relation={relationOf(ally.team_key, 'ally')}
+                      fieldMap={fieldMap}
+                      onPreview={(src, alt) => setPreview({ src, alt })}
+                    />
+                  ))}
+                </div>
+              </section>
+            ) : null}
 
             <p className="tactic-footnote">
               数据来自全队观察记录，样本少时数字仅供参考。照片只拍机器人，不要拍到人。
@@ -422,10 +460,12 @@ function MatchSummary({
 
 function OpponentCard({
   opponent,
+  relation,
   fieldMap,
   onPreview,
 }: {
   opponent: TacticOpponent;
+  relation: TacticRelation;
   fieldMap: Map<string, FieldDef>;
   onPreview: (src: string, alt: string) => void;
 }) {
@@ -441,6 +481,15 @@ function OpponentCard({
 
   const teamName = opponent.team_name?.trim() || '';
 
+  // 标签必须跟着关系走：同色队友是「同盟」，异色才是「对手」（FTC 2v2）。
+  const tagClass =
+    relation === 'opponent'
+      ? 'tactic-card-tag'
+      : relation === 'ally'
+        ? 'tactic-card-tag tactic-card-tag-ally'
+        : 'tactic-card-tag tactic-card-tag-self';
+  const tagText = relation === 'opponent' ? '对手' : relation === 'ally' ? '同盟' : '我方';
+
   return (
     <article className="card tactic-card" data-testid={`tactic-opponent-${opponent.team_key}`}>
       <header className="tactic-card-head">
@@ -448,7 +497,7 @@ function OpponentCard({
           <h3>{teamName || opponent.team_key}</h3>
           {teamName ? <p className="tactic-card-key">队号 {opponent.team_key}</p> : null}
         </div>
-        {teamName ? <span className="tactic-card-tag">对手</span> : null}
+        <span className={tagClass}>{tagText}</span>
       </header>
 
       <dl className="tactic-stats">

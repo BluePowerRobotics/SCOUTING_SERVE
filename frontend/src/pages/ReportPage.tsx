@@ -149,13 +149,10 @@ export function ReportPage() {
       const count = Number(row.record_count ?? 0);
       if (Number.isFinite(count) && count > 0) observed += 1;
       records += Number.isFinite(count) ? count : 0;
-      if (row.can_shoot_large === true) canShootLarge += 1;
-      else if (
-        row.can_shoot_large_rate !== undefined &&
-        Number(row.can_shoot_large_rate) > 0
-      ) {
-        canShootLarge += 1;
-      }
+      // can_shoot_large 是「能投大球的比例」（0–1 的小数），不是布尔值。
+      // 早先只判断 === true，导致摘要永远写「0 队能投大球」而表格里明明有 0.7。
+      const largeRate = Number(row.can_shoot_large ?? row.can_shoot_large_rate ?? 0);
+      if (Number.isFinite(largeRate) && largeRate > 0) canShootLarge += 1;
     }
     if (totalTeams === 0) return '数据库里还没有任何队伍观察记录。';
     return `共 ${totalTeams} 队，${observed} 队已观察，${canShootLarge} 队能投大球，累计 ${records} 条记录。`;

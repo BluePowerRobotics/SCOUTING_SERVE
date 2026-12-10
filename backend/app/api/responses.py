@@ -252,7 +252,12 @@ def create_response(
 
 # ---------------------------------------------------------------------- GET /responses
 def _filters(
-    team_key: str | None, form_type: str | None, match_label: str | None
+    team_key: str | None,
+    form_type: str | None,
+    match_label: str | None,
+    submitter: str | None = None,
+    flagged: bool | None = None,
+    superseded: bool | None = None,
 ) -> tuple[list[str], list[Any]]:
     clauses: list[str] = []
     params: list[Any] = []
@@ -267,6 +272,17 @@ def _filters(
     if match_label:
         clauses.append("match_label = ?")
         params.append(match_label)
+    if submitter:
+        clauses.append("submitter = ?")
+        params.append(submitter)
+    # flagged / superseded 是「筛出异常记录」的入口：赛场上想复核存疑数据时用。
+    # 用布尔而不是字符串，避免 ?flagged=0 这种"看起来筛了其实没筛"的歧义。
+    if flagged is not None:
+        clauses.append("flagged = ?")
+        params.append(1 if flagged else 0)
+    if superseded is not None:
+        clauses.append("is_superseded = ?")
+        params.append(1 if superseded else 0)
     return clauses, params
 
 
@@ -276,6 +292,9 @@ def list_responses(
     team_key: str | None = Query(default=None),
     form_type: str | None = Query(default=None),
     match_label: str | None = Query(default=None),
+    submitter: str | None = Query(default=None, description="只看某个人填的"),
+    flagged: bool | None = Query(default=None, description="只看被标记的存疑记录"),
+    superseded: bool | None = Query(default=None, description="只看已作废的记录"),
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     conn: sqlite3.Connection = Depends(get_db),
@@ -288,10 +307,14 @@ def list_responses(
             "mode",
         )
     limit, offset = page_bounds(limit, offset)
-    clauses, params = _filters(team_key, form_type, match_label)
+    clauses, params = _filters(team_key, form_type, match_label, submitter, flagged, superseded)
 
     if mode == "current_profile":
         if form_type and form_type != "off_field":
+            return {"mode": mode, "total": 0, "items": [], "record_count": 0}
+        # current_profile 的定义就是「每队最新的非作废档案」，
+        # 所以 superseded=true 在这个读法下是自相矛盾的：给空集，而不是悄悄忽略。
+        if superseded is True:
             return {"mode": mode, "total": 0, "items": [], "record_count": 0}
         extra = ["r.form_type = 'off_field'", "r.is_superseded = 0"]
         where = " AND ".join(["1=1", *extra, *(c.replace("team_key", "r.team_key") for c in clauses)])
@@ -319,6 +342,9 @@ def list_responses(
         return {"mode": mode, "total": total, "items": items, "record_count": total}
 
     if mode == "latest_per_submitter":
+        # 同上：这个读法本身就排除作废行，superseded=true 只会得到空集。
+        if superseded is True:
+            return {"mode": mode, "total": 0, "items": [], "record_count": 0}
         extra = ["is_superseded = 0"]
         where = " AND ".join(["1=1", *extra, *clauses]) if (extra or clauses) else "1=1"
         rows = conn.execute(

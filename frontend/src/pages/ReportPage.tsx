@@ -30,6 +30,35 @@ const KEY_TO_LABEL: Record<string, string> = {
 
 const MOBILE_KEYS = ['team_key', 'team_name', 'avg_score', 'can_shoot_large', 'record_count'];
 
+/** 桌面断点：与 global.css 的 @media (min-width: 1024px) 必须保持一致（D-099：桌面默认全列）。 */
+const DESKTOP_QUERY = '(min-width: 1024px)';
+
+/** 这些字段在库里是 0–1 的比例，不是个数，必须按百分比显示（P7）。 */
+const RATE_KEYS = new Set(['can_shoot_large', 'can_shoot_large_rate']);
+
+function readDesktop(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  return window.matchMedia(DESKTOP_QUERY).matches;
+}
+
+/** 跟随窗口宽度变化；纯 CSS 做不到「初值不同」，所以用 matchMedia 读一次再订阅。 */
+function useIsDesktop(): boolean {
+  const [isDesktop, setIsDesktop] = useState(readDesktop);
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const media = window.matchMedia(DESKTOP_QUERY);
+    const sync = () => setIsDesktop(media.matches);
+    sync();
+    if (typeof media.addEventListener === 'function') {
+      media.addEventListener('change', sync);
+      return () => media.removeEventListener('change', sync);
+    }
+    media.addListener(sync);
+    return () => media.removeListener(sync);
+  }, []);
+  return isDesktop;
+}
+
 interface Column {
   id: string;
   key: string;
@@ -57,7 +86,7 @@ function formatCell(value: unknown, key: string): string {
   if (typeof value === 'boolean') return value ? '是' : '否';
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) return '—';
-    if (key.endsWith('_rate')) return `${Math.round(value * 100)}%`;
+    if (key.endsWith('_rate') || RATE_KEYS.has(key)) return `${Math.round(value * 100)}%`;
     return Number.isInteger(value) ? String(value) : String(Math.round(value * 10) / 10);
   }
   if (typeof value === 'string') return value || '—';
@@ -82,7 +111,10 @@ export function ReportPage() {
   const [error, setError] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
   const [nonce, setNonce] = useState(0);
-  const [showAll, setShowAll] = useState(false);
+  // auto = 跟随宽度（手机 5 列 / 桌面全列）；all / mobile = 用户手动点过，尊重用户选择
+  const [columnMode, setColumnMode] = useState<'auto' | 'all' | 'mobile'>('auto');
+  const isDesktop = useIsDesktop();
+  const showAll = columnMode === 'auto' ? isDesktop : columnMode === 'all';
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const hasData = useRef(false);
 
@@ -162,6 +194,7 @@ export function ReportPage() {
     <PageShell
       title="报告"
       subtitle="只读 · 数据来自数据库实时聚合"
+      wide
       actions={
         <Link className="icon-btn" to="/" aria-label="回首页">
           ⌂
@@ -183,7 +216,7 @@ export function ReportPage() {
           <button
             type="button"
             className="btn btn-secondary btn-small"
-            onClick={() => setShowAll((value) => !value)}
+            onClick={() => setColumnMode(showAll ? 'mobile' : 'all')}
             data-testid="toggle-columns"
           >
             {showAll ? '只看常用 5 列' : `显示全部列（${columns.length}）`}
@@ -234,7 +267,7 @@ export function ReportPage() {
           </div>
           <p className="report-note">
             表格可以左右滑动（{shownColumns.length}/{columns.length} 列）。「—」表示还没有人观察到这一项，
-            不是 0（D-009）。手机默认只显示常用 5 列。
+            不是 0（D-009）。手机默认只显示常用 5 列{isDesktop ? '；电脑默认显示全部列' : ''}。
           </p>
         </>
       ) : null}

@@ -2669,6 +2669,100 @@ select.text-input {
   }
 }
 
+/* ---------------- 桌面宽屏（≥1024px，D-099 / docs/08 方案 B + C 折中版） ----------------
+   全部改动都关在这个断点里：手机端（≤1023px）一行都不受影响，出问题整块删掉即可回滚。 */
+
+@media (min-width: 1024px) {
+  /* 1) 容器放宽：普通页 960px；报告/后台/队伍列表用 .is-wide 放宽到 1240px（PageShell wide） */
+  .page-main {
+    max-width: 960px;
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+
+  .page-main.is-wide {
+    max-width: 1240px;
+  }
+
+  .home-main {
+    max-width: 960px;
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+
+  .home-hero {
+    padding-left: max(24px, calc((100vw - 960px) / 2));
+    padding-right: max(24px, calc((100vw - 960px) / 2));
+  }
+
+  /* 2) 首页：三个填表入口并排，五个链接两列 —— 不再让 960px 里只有一个竖条 */
+  .form-list {
+    flex-direction: row;
+  }
+
+  .form-list .big-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    /* 并排后每张卡只剩 ~290px，图标横排会把说明挤成 7 行；改成图标在上、文字占满整行 */
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .home-links {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* 3) 报告/后台宽表：行高压紧，一屏多看几行；后台表不再强制 980px 横滚（P2） */
+  .page-main.is-wide .report-table th,
+  .page-main.is-wide .report-table td {
+    padding: 6px 12px;
+  }
+
+  .admin-teams-table {
+    min-width: 0;
+  }
+
+  /* 4) 队伍列表两列（P6）：40 队从 3.5 屏降到约 1.8 屏 */
+  .team-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    align-items: stretch;
+  }
+
+  /* 5) 表单：加宽后选项按钮不能跟着拉成一条 880px 的长条（P4，不处理会比手机上更难看） */
+  .choice-list {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .choice-btn {
+    width: auto;
+    flex: 1 1 220px;
+    max-width: 360px;
+  }
+
+  /* 6) 表单：队号/场次卡吸顶，滚到 3000px 也知道自己在填哪支队（P3 折中版，不动 DOM） */
+  .meta-card {
+    position: sticky;
+    top: 60px; /* = .topbar 高度：icon-btn 44px + 上下 padding 各 8px */
+    z-index: 20; /* 低于 .topbar 的 30，高于普通卡片 */
+  }
+
+  /* 7) 提交条：桌面容器宽了，692px 的按钮会偏在左边（inline-flex 不吃 margin:auto），
+     改成块级 flex 居中，并放宽到与表单正文同宽（960 - 左右 24px） */
+  .form-actions .btn-submit {
+    display: flex;
+    max-width: 912px;
+  }
+
+  .submit-hint {
+    max-width: 912px;
+  }
+}
+
 /* ---------------- 备忘录 ---------------- */
 
 .memo-group {

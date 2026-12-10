@@ -9,9 +9,11 @@ interface PageShellProps {
   backTo?: string;
   /** 右上角附加内容 */
   actions?: ReactNode;
+  /** 宽表页（报告/后台/队伍列表）：≥1024px 时容器放宽到 1240px；手机端无任何影响 */
+  wide?: boolean;
 }
 
-export function PageShell({ title, subtitle, children, backTo = '/', actions }: PageShellProps) {
+export function PageShell({ title, subtitle, children, backTo = '/', actions, wide }: PageShellProps) {
   const navigate = useNavigate();
   return (
     <div className="page-shell">
@@ -39,7 +41,7 @@ export function PageShell({ title, subtitle, children, backTo = '/', actions }: 
           )}
         </div>
       </header>
-      <main className="page-main">{children}</main>
+      <main className={wide ? 'page-main is-wide' : 'page-main'}>{children}</main>
     </div>
   );
 }

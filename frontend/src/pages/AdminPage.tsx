@@ -295,7 +295,7 @@ export function AdminPage() {
     baseName(backupResult?.backup_dir) || baseName(backupResult?.db_path);
 
   return (
-    <PageShell title="后台维护" subtitle="赛前导入、标记、备份">
+    <PageShell title="后台维护" subtitle="赛前导入、标记、备份" wide>
       <section className="card admin-intro">
         <h2 className="admin-intro-title">现场维护后台</h2>
         <p>

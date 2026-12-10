@@ -67,6 +67,7 @@ export function TeamsPage() {
     <PageShell
       title="队伍列表"
       subtitle="搜索队号前缀，例如 1234"
+      wide
       actions={
         <Link className="icon-btn" to="/" aria-label="回首页">
           ⌂

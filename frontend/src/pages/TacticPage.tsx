@@ -64,6 +64,23 @@ function formatUpdatedAt(date: Date | null): string {
   return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
 }
 
+/**
+ * 把 uploads 里的原图路径换成缩略图路径。
+ *
+ * 后端落盘时固定写一对文件：`<uuid>.jpg` + `<uuid>_thumb.jpg`
+ * （见 backend/app/core/images.py:187）。场下档案的 pit_photos 存的是原图路径，
+ * 如果直接拿去当列表缩略图，一张 1600px 的图会顶掉整页加载预算——
+ * 看台上用手机流量刷简报时这是实打实的代价。
+ */
+function thumbUrlOf(path: string): string {
+  const trimmed = path.trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('data:')) return trimmed;
+  if (trimmed.endsWith('_thumb.jpg')) return trimmed;
+  if (!trimmed.toLowerCase().endsWith('.jpg')) return trimmed;
+  return `${trimmed.slice(0, -4)}_thumb.jpg`;
+}
+
 function assetUrl(path: string | null | undefined): string {
   if (!path) return '';
   const trimmed = path.trim();
@@ -511,7 +528,22 @@ function OpponentCard({
     ([, value]) => value !== undefined,
   );
   const conflicts = Array.isArray(opponent.conflicts) ? opponent.conflicts : [];
-  const paths = Array.isArray(opponent.paths?.on_field) ? opponent.paths.on_field : [];
+  const rawPaths = Array.isArray(opponent.paths?.on_field) ? opponent.paths.on_field : [];
+  // 同一人同一场可能画了多条路径（一次记录里存多段）。前端按「场次 + 记录人」归成一组，
+  // 组内再编号，避免 6 条路径全被叫成「1」「2」「3」让人以为重复录入了。
+  const pathGroups = useMemo(() => {
+    const order: string[] = [];
+    const buckets = new Map<string, TacticPath[]>();
+    for (const path of rawPaths) {
+      const key = `${path.match_label ?? ''}\u0000${path.submitter ?? ''}`;
+      if (!buckets.has(key)) {
+        buckets.set(key, []);
+        order.push(key);
+      }
+      buckets.get(key)!.push(path);
+    }
+    return order.map((key) => ({ key, items: buckets.get(key)! }));
+  }, [rawPaths]);
   const photos: TacticImageItem[] = Array.isArray(opponent.image_items) && opponent.image_items.length
     ? opponent.image_items
     : (Array.isArray(opponent.images) ? opponent.images : []).map((relPath) => ({ rel_path: relPath }));
@@ -586,17 +618,19 @@ function OpponentCard({
                       {list.length ? (
                         <span className="tactic-profile-photos">
                           {list.map((relPath, index) => {
-                            const src = assetUrl(relPath);
-                            if (!src) return null;
+                            // 缩略图用于网格显示，点开才给原图。
+                            const thumb = assetUrl(thumbUrlOf(relPath));
+                            const full = assetUrl(relPath);
+                            if (!thumb || !full) return null;
                             const alt = `${teamName || opponent.team_key} 场下照片 ${index + 1}`;
                             return (
                               <button
                                 type="button"
                                 className="tactic-photo tactic-photo-small"
-                                key={`${src}-${index}`}
-                                onClick={() => onPreview(src, alt)}
+                                key={`${thumb}-${index}`}
+                                onClick={() => onPreview(full, alt)}
                               >
-                                <img src={src} alt={alt} loading="lazy" />
+                                <img src={thumb} alt={alt} loading="lazy" />
                               </button>
                             );
                           })}
@@ -659,10 +693,14 @@ function OpponentCard({
 
       <section className="tactic-block" aria-labelledby={`paths-${opponent.team_key}`}>
         <h4 id={`paths-${opponent.team_key}`}>典型路径</h4>
-        {paths.length ? (
+        {rawPaths.length ? (
           <div className="tactic-paths">
-            {paths.map((path, index) => (
-              <PathSketch path={path} index={index} key={`${path.match_label ?? 'path'}-${index}`} />
+            {pathGroups.map((group, groupIndex) => (
+              <PathSketch
+                key={group.key}
+                group={group.items}
+                groupIndex={groupIndex}
+              />
             ))}
           </div>
         ) : (
@@ -699,14 +737,14 @@ function formatConflictValues(
 /* 只读路径图                                                          */
 /* ------------------------------------------------------------------ */
 
-function PathSketch({ path, index }: { path: TacticPath; index: number }) {
-  const points = sanitizePoints(path.points);
-  const color = PATH_COLORS[index % PATH_COLORS.length];
-  const polyline = points.map(([x, y]) => `${x * 100},${y * 100}`).join(' ');
-  const matchLabel = path.match_label?.trim() || '未标场次';
-  // 同一人同一场可能画了多条路径（paths 是数组），光看「Q-102 · 由 队员08 记录」会以为重复，
-  // 用序号 + 色块把每条路径区分开，序号与路径线的颜色一一对应。
-  const sequence = index + 1;
+function PathSketch({ group, groupIndex }: { group: TacticPath[]; groupIndex: number }) {
+  const first = group[0];
+  const matchLabel = first?.match_label?.trim() || '未标场次';
+  const submitter = first?.submitter ?? '';
+  const color = PATH_COLORS[groupIndex % PATH_COLORS.length];
+  const sequence = groupIndex + 1;
+  // 组内每段单独一条线；只有一段时不多画图例。
+  const segments = group.map((path) => sanitizePoints(path.points)).filter((pts) => pts.length > 0);
 
   return (
     <figure className="tactic-path">
@@ -725,40 +763,49 @@ function PathSketch({ path, index }: { path: TacticPath; index: number }) {
             height="100"
             preserveAspectRatio="none"
           />
-          {points.length > 1 ? (
-            <>
-              <polyline
-                points={polyline}
-                fill="none"
-                stroke="rgba(255,255,255,0.92)"
-                strokeWidth="4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                vectorEffect="non-scaling-stroke"
-              />
-              <polyline
-                points={polyline}
-                fill="none"
-                stroke={color}
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                vectorEffect="non-scaling-stroke"
-              />
-            </>
-          ) : null}
-          {points.map(([x, y], pointIndex) => (
-            <circle
-              key={pointIndex}
-              cx={x * 100}
-              cy={y * 100}
-              r="1.1"
-              fill="#fff"
-              stroke={color}
-              strokeWidth="1.6"
-              vectorEffect="non-scaling-stroke"
-            />
-          ))}
+          {segments.map((points, segIndex) => {
+            const polyline = points.map(([x, y]) => `${x * 100},${y * 100}`).join(' ');
+            // 同组多段用透明度区分先后，不引入第二套色板。
+            const opacity = segments.length > 1 ? 0.55 + (0.45 * segIndex) / (segments.length - 1) : 1;
+            return (
+              <g key={segIndex} opacity={opacity}>
+                {points.length > 1 ? (
+                  <>
+                    <polyline
+                      points={polyline}
+                      fill="none"
+                      stroke="rgba(255,255,255,0.92)"
+                      strokeWidth="4"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                    <polyline
+                      points={polyline}
+                      fill="none"
+                      stroke={color}
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  </>
+                ) : null}
+                {points.map(([x, y], pointIndex) => (
+                  <circle
+                    key={pointIndex}
+                    cx={x * 100}
+                    cy={y * 100}
+                    r="1.1"
+                    fill="#fff"
+                    stroke={color}
+                    strokeWidth="1.6"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                ))}
+              </g>
+            );
+          })}
         </svg>
       </div>
       <figcaption>
@@ -766,7 +813,8 @@ function PathSketch({ path, index }: { path: TacticPath; index: number }) {
           {sequence}
         </span>
         <strong>{matchLabel}</strong>
-        {path.submitter ? <span> · 由 {path.submitter} 记录</span> : null}
+        {submitter ? <span> · 由 {submitter} 记录</span> : null}
+        {segments.length > 1 ? <span> · 共 {segments.length} 段</span> : null}
       </figcaption>
     </figure>
   );

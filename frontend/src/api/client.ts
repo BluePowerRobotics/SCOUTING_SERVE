@@ -312,6 +312,35 @@ export async function getMatchLabels(): Promise<string[]> {
   return uniqueStrings(labels);
 }
 
+/** 场次选择器用：带 scheduled_at / status 的完整赛程（GET /api/matches）。 */
+export interface ScheduleMatchItem {
+  match_label: string;
+  match_no?: number | null;
+  scheduled_at?: string | null;
+  status?: string | null;
+}
+
+export async function getScheduleMatches(limit = 500): Promise<ScheduleMatchItem[]> {
+  const raw = await request<unknown>(`/matches?limit=${limit}`, { timeoutMs: 8000 });
+  const items =
+    raw && typeof raw === 'object' && Array.isArray((raw as Record<string, unknown>).items)
+      ? ((raw as Record<string, unknown>).items as unknown[])
+      : [];
+  return items
+    .map((item): ScheduleMatchItem | null => {
+      if (!item || typeof item !== 'object') return null;
+      const record = item as Record<string, unknown>;
+      if (typeof record.match_label !== 'string' || !record.match_label) return null;
+      return {
+        match_label: record.match_label,
+        match_no: typeof record.match_no === 'number' ? record.match_no : null,
+        scheduled_at: typeof record.scheduled_at === 'string' ? record.scheduled_at : null,
+        status: typeof record.status === 'string' ? record.status : null,
+      };
+    })
+    .filter((item): item is ScheduleMatchItem => item !== null);
+}
+
 /* ------------------------------------------------------------------ */
 /* 提交 / 图片                                                          */
 /* ------------------------------------------------------------------ */

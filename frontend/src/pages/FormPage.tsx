@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   ApiError,
   createResponse,
-  getMatchLabels,
+  getScheduleMatches,
   getResponses,
   getTeams,
   patchResponse,
@@ -70,6 +70,53 @@ function saveLastMatchLabel(label: string) {
   } catch {
     // 忽略：localStorage 不可用时不影响提交
   }
+}
+
+/** 场上观察的「当前场次」：本场结束 = 下一场开始前 10 秒（与后端 repo.next_own_match 同一规则）。 */
+const MATCH_END_BUFFER_MS = 10_000;
+const DEFAULT_MATCH_MINUTES_MS = 6 * 60 * 1000;
+const CUSTOM_MATCH_OPTION = '__custom__';
+
+interface ScheduleMatch {
+  match_label: string;
+  match_no?: number | null;
+  scheduled_at?: string | null;
+  status?: string | null;
+}
+
+function pickCurrentMatch(matches: ScheduleMatch[]): ScheduleMatch | null {
+  const now = Date.now();
+  const timed = matches
+    .map((match) => ({
+      match,
+      start: match.scheduled_at ? Date.parse(match.scheduled_at) : Number.NaN,
+    }))
+    .filter((entry) => Number.isFinite(entry.start))
+    .sort((left, right) => left.start - right.start);
+  for (let index = 0; index < timed.length; index += 1) {
+    const { match, start } = timed[index];
+    const nextStart = index + 1 < timed.length ? timed[index + 1].start : Number.NaN;
+    const end = Number.isFinite(nextStart)
+      ? nextStart - MATCH_END_BUFFER_MS
+      : start + DEFAULT_MATCH_MINUTES_MS;
+    if (now >= start && now < end) return match;
+  }
+  return timed.find((entry) => entry.start > now)?.match ?? null;
+}
+
+function formatMatchOption(item: ScheduleMatch, currentLabel?: string): string {
+  let time = '';
+  if (item.scheduled_at) {
+    const parsed = new Date(item.scheduled_at);
+    if (!Number.isNaN(parsed.getTime())) {
+      time = parsed.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+    }
+  }
+  const state =
+    item.status === 'done' ? '已结束' : item.status === 'cancelled' ? '已取消' : '';
+  const now = item.match_label === currentLabel ? '进行中' : '';
+  const tags = [state, now].filter(Boolean).join('·');
+  return [item.match_label, time, tags ? `（${tags}）` : ''].filter(Boolean).join(' ');
 }
 
 const LAST_TEAM_PREFIX = 'scouting.last_team.v1';
@@ -157,7 +204,8 @@ export function FormPage({ formType }: FormPageProps) {
   const draftRestoredRef = useRef('');
   // 用户真实碰过的题（含清空动作）：只用于判断「清空」意图，不能拿服务器回填值来猜
   const touchedRef = useRef<Set<string>>(new Set());
-  const [matchLabels, setMatchLabels] = useState<string[]>([]);
+  const [matchItems, setMatchItems] = useState<ScheduleMatch[]>([]);
+  const [matchMode, setMatchMode] = useState<'select' | 'custom'>('select');
 
   const [teams, setTeams] = useState<Team[]>([]);
   const [teamsLoading, setTeamsLoading] = useState(true);
@@ -219,21 +267,42 @@ export function FormPage({ formType }: FormPageProps) {
     };
   }, [teamsNonce]);
 
-  /* ---------------- 场次建议（读不到就算了，允许手输） ---------------- */
+  /* ---------------- 场次选择：读赛程，默认勾当前场次；15 秒刷新让「进行中」跟上推进 ---------------- */
   useEffect(() => {
     if (formType !== 'on_field') return;
     let alive = true;
-    getMatchLabels()
-      .then((labels) => {
-        if (alive) setMatchLabels(labels);
-      })
-      .catch(() => {
-        if (alive) setMatchLabels([]);
-      });
+    const load = () => {
+      getScheduleMatches()
+        .then((items) => {
+          if (!alive) return;
+          setMatchItems(items);
+          setMatchLabel((previous) => {
+            const valid =
+              previous === '战术组' || items.some((item) => item.match_label === previous);
+            if (previous && valid) return previous;
+            return pickCurrentMatch(items)?.match_label ?? '';
+          });
+        })
+        .catch(() => {
+          // 拉不到就保留上一次结果；首次失败则为空，退回手输
+        });
+    };
+    load();
+    const timer = window.setInterval(load, 15_000);
     return () => {
       alive = false;
+      window.clearInterval(timer);
     };
   }, [formType]);
+
+  /* 草稿可能恢复一个已不存在的旧场次名：赛程到位后纠正回当前场次 */
+  useEffect(() => {
+    if (formType !== 'on_field' || matchMode !== 'select') return;
+    if (!matchLabel || matchLabel === '战术组') return;
+    if (matchItems.length === 0) return;
+    if (matchItems.some((item) => item.match_label === matchLabel)) return;
+    setMatchLabel(pickCurrentMatch(matchItems)?.match_label ?? '');
+  }, [formType, matchItems, matchLabel, matchMode]);
 
   /* ---------------- 场下沟通：打开即载入前人档案（D-044 / D-074） ---------------- */
   useEffect(() => {
@@ -733,7 +802,7 @@ export function FormPage({ formType }: FormPageProps) {
     );
   }
 
-  const suggestions = Array.from(new Set(['战术组', ...matchLabels])).filter(Boolean);
+  const currentMatch = useMemo(() => pickCurrentMatch(matchItems), [matchItems]);
 
   const renderFieldCard = (field: FieldDef) => (
     <FieldRenderer
@@ -834,48 +903,62 @@ export function FormPage({ formType }: FormPageProps) {
 
           {formType === 'on_field' ? (
             <div className="match-label-field">
-              <label className="meta-label" htmlFor="match-label">
+              <label className="meta-label" htmlFor="match-select">
                 场次名 <span className="required-tag">必填</span>
               </label>
-              <input
-                id="match-label"
+              <select
+                id="match-select"
                 className="text-input"
-                type="text"
-                list="match-label-options"
-                autoComplete="off"
-                enterKeyHint="next"
-                placeholder="例：Q3、练习赛2、战术组"
-                value={matchLabel}
+                value={matchMode === 'select' ? matchLabel : CUSTOM_MATCH_OPTION}
                 disabled={submitting}
-                data-testid="match-label"
+                data-testid="match-select"
                 onChange={(event) => {
-                  setMatchLabel(event.target.value);
-                  setDirty(true);
+                  const next = event.target.value;
                   setFormError('');
+                  if (next === CUSTOM_MATCH_OPTION) {
+                    setMatchMode('custom');
+                    setDirty(true);
+                    return;
+                  }
+                  setMatchMode('select');
+                  setMatchLabel(next);
+                  setDirty(true);
                 }}
-              />
-              <datalist id="match-label-options">
-                {suggestions.map((label) => (
-                  <option key={label} value={label} />
+              >
+                <option value="">请选择场次（没导入赛程可选手输）</option>
+                {matchItems.map((item) => (
+                  <option key={item.match_label} value={item.match_label}>
+                    {formatMatchOption(item, currentMatch?.match_label)}
+                  </option>
                 ))}
-              </datalist>
-              <div className="quick-chips">
-                {suggestions.slice(0, 4).map((label) => (
-                  <button
-                    key={label}
-                    type="button"
-                    className="chip"
-                    disabled={submitting}
-                    onClick={() => {
-                      setMatchLabel(label);
-                      setDirty(true);
-                    }}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <p className="field-hint">赛程没导入也能手输；一个场次最好全队写法一致。</p>
+                <option value="战术组">战术组</option>
+                <option value={CUSTOM_MATCH_OPTION}>其他（手输场次名）</option>
+              </select>
+              {matchMode === 'custom' ? (
+                <input
+                  id="match-label"
+                  className="text-input"
+                  type="text"
+                  autoComplete="off"
+                  enterKeyHint="next"
+                  placeholder="例：练习赛2、Q-6"
+                  value={matchLabel}
+                  disabled={submitting}
+                  data-testid="match-label"
+                  onChange={(event) => {
+                    setMatchLabel(event.target.value);
+                    setDirty(true);
+                    setFormError('');
+                  }}
+                />
+              ) : null}
+              {currentMatch ? (
+                <p className="field-hint" data-testid="current-match">
+                  当前场次：{currentMatch.match_label}
+                  {matchLabel !== currentMatch.match_label ? '（已改选其它场次）' : ''}
+                </p>
+              ) : null}
+              <p className="field-hint">按「本场结束 = 下一场开始前 10 秒」自动推进；赛程没导入也能手输。</p>
             </div>
           ) : null}
         </section>

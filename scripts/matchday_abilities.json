@@ -1,0 +1,282 @@
+{
+  "10000": {
+    "auto_level": 0.633,
+    "defense_level": 0.329,
+    "score_level": 0.733,
+    "shoot_level": 0.887,
+    "speed_level": 0.223
+  },
+  "10001": {
+    "auto_level": 0.773,
+    "defense_level": 0.516,
+    "score_level": 0.496,
+    "shoot_level": 0.237,
+    "speed_level": 0.121
+  },
+  "10002": {
+    "auto_level": 0.752,
+    "defense_level": 0.2,
+    "score_level": 0.411,
+    "shoot_level": 0.07,
+    "speed_level": 0.05
+  },
+  "10003": {
+    "auto_level": 0.418,
+    "defense_level": 0.054,
+    "score_level": 0.463,
+    "shoot_level": 0.872,
+    "speed_level": 0.184
+  },
+  "10004": {
+    "auto_level": 0.281,
+    "defense_level": 0.433,
+    "score_level": 0.905,
+    "shoot_level": 0.665,
+    "speed_level": 0.545
+  },
+  "10005": {
+    "auto_level": 0.257,
+    "defense_level": 0.717,
+    "score_level": 0.689,
+    "shoot_level": 0.215,
+    "speed_level": 0.047
+  },
+  "10006": {
+    "auto_level": 0.119,
+    "defense_level": 0.38,
+    "score_level": 0.524,
+    "shoot_level": 0.425,
+    "speed_level": 0.7
+  },
+  "10007": {
+    "auto_level": 0.424,
+    "defense_level": 0.36,
+    "score_level": 0.487,
+    "shoot_level": 0.967,
+    "speed_level": 0.09
+  },
+  "10008": {
+    "auto_level": 0.33,
+    "defense_level": 0.405,
+    "score_level": 0.332,
+    "shoot_level": 0.691,
+    "speed_level": 0.982
+  },
+  "10009": {
+    "auto_level": 0.355,
+    "defense_level": 0.943,
+    "score_level": 0.187,
+    "shoot_level": 0.885,
+    "speed_level": 0.799
+  },
+  "10010": {
+    "auto_level": 0.47,
+    "defense_level": 0.078,
+    "score_level": 0.705,
+    "shoot_level": 0.216,
+    "speed_level": 0.711
+  },
+  "10011": {
+    "auto_level": 0.405,
+    "defense_level": 0.087,
+    "score_level": 0.654,
+    "shoot_level": 0.491,
+    "speed_level": 0.159
+  },
+  "10012": {
+    "auto_level": 0.752,
+    "defense_level": 0.062,
+    "score_level": 0.348,
+    "shoot_level": 0.608,
+    "speed_level": 0.456
+  },
+  "10013": {
+    "auto_level": 0.337,
+    "defense_level": 0.284,
+    "score_level": 0.209,
+    "shoot_level": 0.616,
+    "speed_level": 0.748
+  },
+  "10014": {
+    "auto_level": 0.377,
+    "defense_level": 0.899,
+    "score_level": 0.449,
+    "shoot_level": 0.74,
+    "speed_level": 0.474
+  },
+  "10015": {
+    "auto_level": 0.256,
+    "defense_level": 0.608,
+    "score_level": 0.179,
+    "shoot_level": 0.402,
+    "speed_level": 0.544
+  },
+  "10016": {
+    "auto_level": 0.154,
+    "defense_level": 0.187,
+    "score_level": 0.272,
+    "shoot_level": 0.932,
+    "speed_level": 0.423
+  },
+  "10017": {
+    "auto_level": 0.702,
+    "defense_level": 0.508,
+    "score_level": 0.697,
+    "shoot_level": 0.02,
+    "speed_level": 0.817
+  },
+  "10018": {
+    "auto_level": 0.217,
+    "defense_level": 0.642,
+    "score_level": 0.164,
+    "shoot_level": 0.314,
+    "speed_level": 0.702
+  },
+  "10019": {
+    "auto_level": 0.294,
+    "defense_level": 0.415,
+    "score_level": 0.787,
+    "shoot_level": 0.38,
+    "speed_level": 0.581
+  },
+  "10020": {
+    "auto_level": 0.623,
+    "defense_level": 0.217,
+    "score_level": 0.635,
+    "shoot_level": 0.145,
+    "speed_level": 0.578
+  },
+  "10021": {
+    "auto_level": 0.703,
+    "defense_level": 0.962,
+    "score_level": 0.745,
+    "shoot_level": 0.733,
+    "speed_level": 0.67
+  },
+  "10022": {
+    "auto_level": 0.797,
+    "defense_level": 0.646,
+    "score_level": 0.339,
+    "shoot_level": 0.695,
+    "speed_level": 0.008
+  },
+  "10023": {
+    "auto_level": 0.706,
+    "defense_level": 0.648,
+    "score_level": 0.75,
+    "shoot_level": 0.63,
+    "speed_level": 0.918
+  },
+  "10024": {
+    "auto_level": 0.274,
+    "defense_level": 0.345,
+    "score_level": 0.661,
+    "shoot_level": 0.324,
+    "speed_level": 0.962
+  },
+  "10025": {
+    "auto_level": 0.303,
+    "defense_level": 0.131,
+    "score_level": 0.442,
+    "shoot_level": 0.465,
+    "speed_level": 0.996
+  },
+  "10026": {
+    "auto_level": 0.262,
+    "defense_level": 0.967,
+    "score_level": 0.435,
+    "shoot_level": 0.992,
+    "speed_level": 0.662
+  },
+  "10027": {
+    "auto_level": 0.164,
+    "defense_level": 0.259,
+    "score_level": 0.741,
+    "shoot_level": 0.225,
+    "speed_level": 0.551
+  },
+  "10028": {
+    "auto_level": 0.774,
+    "defense_level": 0.274,
+    "score_level": 0.513,
+    "shoot_level": 0.69,
+    "speed_level": 0.2
+  },
+  "10029": {
+    "auto_level": 0.853,
+    "defense_level": 0.616,
+    "score_level": 0.495,
+    "shoot_level": 0.712,
+    "speed_level": 0.645
+  },
+  "10030": {
+    "auto_level": 0.774,
+    "defense_level": 0.943,
+    "score_level": 0.741,
+    "shoot_level": 0.043,
+    "speed_level": 0.171
+  },
+  "10031": {
+    "auto_level": 0.22,
+    "defense_level": 0.489,
+    "score_level": 0.223,
+    "shoot_level": 0.112,
+    "speed_level": 0.138
+  },
+  "10032": {
+    "auto_level": 0.196,
+    "defense_level": 0.634,
+    "score_level": 0.718,
+    "shoot_level": 0.513,
+    "speed_level": 0.825
+  },
+  "10033": {
+    "auto_level": 0.695,
+    "defense_level": 0.48,
+    "score_level": 0.285,
+    "shoot_level": 0.716,
+    "speed_level": 0.58
+  },
+  "10034": {
+    "auto_level": 0.712,
+    "defense_level": 0.832,
+    "score_level": 0.382,
+    "shoot_level": 0.666,
+    "speed_level": 0.696
+  },
+  "10035": {
+    "auto_level": 0.734,
+    "defense_level": 0.669,
+    "score_level": 0.688,
+    "shoot_level": 0.186,
+    "speed_level": 0.019
+  },
+  "10036": {
+    "auto_level": 0.292,
+    "defense_level": 0.296,
+    "score_level": 0.719,
+    "shoot_level": 0.924,
+    "speed_level": 0.978
+  },
+  "10037": {
+    "auto_level": 0.281,
+    "defense_level": 0.598,
+    "score_level": 0.291,
+    "shoot_level": 0.54,
+    "speed_level": 0.904
+  },
+  "10038": {
+    "auto_level": 0.615,
+    "defense_level": 0.741,
+    "score_level": 0.258,
+    "shoot_level": 0.837,
+    "speed_level": 0.98
+  },
+  "19725": {
+    "auto_level": 0.324,
+    "defense_level": 0.287,
+    "score_level": 0.762,
+    "shoot_level": 0.269,
+    "speed_level": 0.774
+  }
+}

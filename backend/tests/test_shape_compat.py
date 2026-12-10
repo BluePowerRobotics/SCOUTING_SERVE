@@ -132,10 +132,12 @@ def test_on_field_contract_paths_reach_team_and_tactic_reports(api, client):
     created = api.on_field(
         "20001",
         "Q-77",
-        {"teleop_score": 120, "paths": [{"points": ON_FIELD_POINTS}]},
+        {"teleop_score": 120, "auto_paths": [{"points": ON_FIELD_POINTS}]},
     ).json()
 
-    assert _read_payload(client, created["id"], "on_field")["paths"] == [{"points": ON_FIELD_POINTS}]
+    assert _read_payload(client, created["id"], "on_field")["auto_paths"] == [
+        {"points": ON_FIELD_POINTS}
+    ]
 
     team = client.get("/api/report/team/20001").json()
     match = next(item for item in team["matches"] if item["match_label"] == "Q-77")
@@ -155,13 +157,30 @@ def test_on_field_legacy_paths_also_reach_reports(api, client):
     created = api.on_field(
         "20001",
         "Q-77",
-        {"teleop_score": 80, "paths": [ON_FIELD_POINTS]},
+        {"teleop_score": 80, "auto_paths": [ON_FIELD_POINTS]},
         submitter="历史观察",
     ).json()
-    assert _read_payload(client, created["id"], "on_field")["paths"] == [{"points": ON_FIELD_POINTS}]
+    assert _read_payload(client, created["id"], "on_field")["auto_paths"] == [
+        {"points": ON_FIELD_POINTS}
+    ]
     team = client.get("/api/report/team/20001").json()
     match = next(item for item in team["matches"] if item["match_label"] == "Q-77")
     assert [entry["points"] for entry in match["paths"]] == [ON_FIELD_POINTS]
+
+
+def test_on_field_stage_extras_reach_payload(api, client):
+    """D-118：挂在题目下的附加子题（热区打点）也是普通字段，能入库、能回读、能进简报。"""
+    _seed_match(api)
+    payload = {"pollen_zone_dots": {"points": [[0.25, 0.5]]}}
+    created = api.on_field("20001", "Q-77", payload).json()
+    assert _read_payload(client, created["id"], "on_field")["pollen_zone_dots"] == payload[
+        "pollen_zone_dots"
+    ]
+
+    tactic = client.get("/api/report/tactic").json()
+    cards = tactic["opponents"] + tactic.get("allies", [])
+    card = next(item for item in cards if item["team_key"] == "20001")
+    assert [0.25, 0.5] in card["tap_points"]
 
 
 # ---------------------------------------------------------------- 读取侧工具

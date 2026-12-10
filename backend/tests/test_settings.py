@@ -39,7 +39,7 @@ def test_get_settings_returns_defaults(client, api):
         "my_team_keys": ["19725"],  # E-01：建库默认我方队号
         "season": "2026-2027",
         "game_name": "BIOBUZZ",
-        "config_ver": "0.1.1",
+        "config_ver": "0.1.2",
     }
 
 

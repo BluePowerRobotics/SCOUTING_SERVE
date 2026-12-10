@@ -50,7 +50,7 @@ def test_overview_columns_and_means(api, client):
 def test_overview_mean_denominator_uses_filled_fields_only(api, client):
     _seed(api)
     api.on_field("20001", "Q-1", {"teleop_score": 88}, submitter="小明")
-    api.on_field("20001", "Q-2", {"teleop_balls": 40}, submitter="小红")
+    api.on_field("20001", "Q-2", {"speed_rating": 7}, submitter="小红")
 
     row = next(item for item in client.get("/api/report/overview").json()["rows"] if item["team_key"] == "20001")
     assert row["avg_score"] == 88.0 and row["avg_score_n"] == 1
@@ -67,7 +67,7 @@ def test_team_report_shape(api, client):
             "teleop_score": 120,
             "can_shoot_large": True,
             "defense_rating": 6,
-            "paths": [PATH],
+            "auto_paths": [PATH],
         },
     ).json()
     api.off_field("20001", {"launcher_type": "flywheel", "oral_note": "轮射"})
@@ -133,7 +133,7 @@ def test_tactic_board(api, client):
             "teleop_score": 210,
             "can_shoot_large": True,
             "defense_rating": 7,
-            "paths": [PATH],
+            "auto_paths": [PATH],
         },
     )
     api.off_field("20001", {"launcher_type": "catapult"})

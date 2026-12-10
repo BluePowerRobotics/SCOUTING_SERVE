@@ -41,7 +41,7 @@ def test_empty_values_never_stored_as_zero_or_blank(api, client):
     api.on_field(
         "20001",
         "Q-1",
-        {"can_shoot_large": False, "teleop_score": None, "teleop_balls": "", "summary": "   "},
+        {"can_shoot_large": False, "teleop_score": None, "speed_rating": "", "summary": "   "},
     )
     item = _all_records(client)["items"][0]
     # 用户显式点"否" → 存 false；没观察/空串 → key 根本不存在

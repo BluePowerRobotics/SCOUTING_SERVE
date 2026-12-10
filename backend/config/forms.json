@@ -3,18 +3,19 @@
     "本文件 = GET /api/config/forms 的响应体原样（形状唯一依据：docs/03-接口契约.md §1）。",
     "形状：{ config_ver: \"0.1.0\", forms: { <form_type>: { form_type, label, title, description, fields } } }。",
     "为什么不写成 { version: <int>, forms: [ ... ] }：契约 §1 明确 forms 是以 form_type 为键的对象，config_ver 是字符串 \"0.1.0\"（/api/health 同源），写成数组会丢掉按 form_type 直取的能力，属于自行发明形状。",
-    "冗余说明：forms 的键已等于 form_type，表单内再写一次 form_type 与 title 是为了让校验器（键名权威）与页面大标题（文案权威）各有单一来源；label 是契约字段（Tab/入口名），description 是给填表人看的一句提示。",
     "唯一必填项是 team_key（D-029），它是 raw_response 的列、不进 payload，所以本文件所有字段一律 required:false。match_label（仅 on_field 必填，D-041；战术组填虚拟场次名 \"战术组\"，D-065）与 submitter（D-007）同为顶层列，不在此文件。",
     "空值语义（D-009）：未观察 = 该 key 不出现或为 null，绝不写 0 / \"\" / false。0 分、0 球、false 只能来自用户主动选择。",
     "题型枚举（冻结，契约 §9）：single_choice / multi_choice / number / boolean / text / image / path_list / tap_dots。选项值一律存英文 key，中文只在 label（D-032）。",
-    "auto_path_id 已于 2026-12-10 按用户答复（E-05）翻开：BIOBUZZ 官方没有路径编号，测试版放 4 个占位选项验证单选控件；正式版由用户替换 options。",
-    "数值边界：得分类 0–500、球数类 0–200（用户 E-04 答复调整，原 D-066 为 0–50）；评分类 0–10；HIVE TIP 次数 auto 0–3 / teleop 0–4。越界由服务端存下并置于 flagged=1，不拒绝提交（D-063）。boolean 不带 min/max。",
-    "core 标记（BIOBUZZ 手册读完后新增）：on_field 共 21 题，前 8 题 core:true 在 UI 上突出，其余折叠在「更多（可空）」里，赶时间的人 60 秒能交（E-08 答复）。",
-    "以下键不是契约明文定义的，属于本稿建议、需用户/契约确认：text 的 max_length、image 的 max_count、tap_dots 的 max_points、single_choice 的 visible。其中 image.max_count=5 有 D-057 直接依据。",
-    "题目顺序按比赛时间轴排（自动阶段 → 手动阶段 → 结束阶段 → 整体印象 → 绘图 → 总结，见 D-003），而非按字段重要度或字母序。",
-    "本文件已按 BIOBUZZ 官方手册（docs/_biobuzz_manual.txt，V1 173 页）校对：得分物为 POLLEN 小球（7.1cm 黄）/ NECTAR 大球（9.1cm 红），场地 40 球 16 花蜜，2 个 HIVE 各 2 个 CELL（一场最多 4 次 TIP），4 个 FLOWER，没有攀爬与 endgame。endgame 已删除，改为 teleop_park 布尔。"
+    "on_field 于 2026-12-10 按用户 Excel《BIOBUZZ_Scouting记录表·单场侦察卡》整表重写（D-113~D-117，用户 m00126 裁决）：自动阶段 5 题、手动阶段 9 题、防守 3 题、参考 1 题常显；另有 9 道辅助题折叠在「更多（视情况填写）」。",
+    "附加子题机制 extras（D-118）：父题带 \"extras\": [\"子题key\"]，前端在该题下方折叠出「更多（可选）」；被引用的子题不再进入顶层必看/更多区，但仍是普通字段（入库、回填、草稿、统计走同一套）。",
+    "数值边界：得分类 0–500、球数类 0–200（E-04）；命中率类 0–100（D-114，暂时直接填百分比）；评分类 0–10；HIVE TIP 次数 auto 0–3 / teleop 0–4；自动发射尝试/命中 0–30。越界由服务端存下并置 flagged=1，不拒绝提交（D-063）。",
+    "core 标记（E-08）：core:true 的题在 UI 上常显，其余折叠在「更多（视情况填写）」里，赶时间的人只填必看区也能交。",
+    "以下键不是契约明文定义的，属于本稿建议、需用户/契约确认：text 的 max_length、image 的 max_count、tap_dots 的 max_points、single_choice 的 visible、field.extras（D-118）。其中 image.max_count=5 有 D-057 直接依据。",
+    "题目顺序按比赛时间轴排（自动阶段 → 手动阶段 → 防守 → 参考 → 更多，见 D-003）。",
+    "本文件已按 BIOBUZZ 官方手册（docs/_biobuzz_manual.txt，V1 173 页）校对：得分物为 POLLEN 小球（7.1cm 黄）/ NECTAR 大球（9.1cm 红），场地 40 球 16 花蜜，2 个 HIVE 各 2 个 CELL（一场最多 4 次 TIP），4 个 FLOWER，没有攀爬与 endgame；结束阶段只有 PARK。",
+    "报告页兼容（D-119）：teleop_score / auto_balls / can_shoot_large / defense_rating / summary 保留原 key；路径改为读取 auto_paths+teleop_paths，打点改为 pollen_zone_dots+nectar_zone_dots，旧记录的 paths / tap_points 仍兼容展示。"
   ],
-  "config_ver": "0.1.1",
+  "config_ver": "0.1.2",
   "forms": {
     "on_field": {
       "form_type": "on_field",
@@ -24,106 +25,405 @@
       "fields": [
         {
           "key": "auto_path_id",
-          "core": false,
-          "type": "single_choice",
-          "label": "自动阶段路径",
-          "required": false,
-          "visible": true,
-          "options": [
-            {
-              "key": "left_hive",
-              "label": "左路 → 撞蜂巢"
-            },
-            {
-              "key": "mid_collect",
-              "label": "中路 → 捡球"
-            },
-            {
-              "key": "right_hive",
-              "label": "右路 → 撞蜂巢"
-            },
-            {
-              "key": "no_auto",
-              "label": "没有自动 / 不动"
-            }
-          ],
-          "note": "占位选项（测试版）：官方无路径编号，正式版本由用户替换"
-        },
-        {
-          "key": "auto_status",
           "core": true,
           "type": "single_choice",
-          "label": "自动阶段做成了吗",
+          "label": "自动阶段路线",
           "required": false,
           "options": [
             {
-              "key": "not_moved",
-              "label": "没动 / 停在原地"
+              "key": "straight_hive",
+              "label": "直冲 HIVE"
             },
             {
-              "key": "moved_no_score",
-              "label": "动了但没得分"
+              "key": "around_flower",
+              "label": "绕花"
             },
             {
-              "key": "partial",
-              "label": "做了一部分"
+              "key": "through_gap",
+              "label": "穿篮子缝（从两组 HIVE 中间的窄缝穿过）"
             },
             {
-              "key": "complete",
-              "label": "完整完成"
+              "key": "side_path",
+              "label": "走旁边"
+            },
+            {
+              "key": "no_move",
+              "label": "没动 / 没有自动"
+            },
+            {
+              "key": "unclear",
+              "label": "看不清"
             }
-          ]
+          ],
+          "extras": [
+            "auto_paths"
+          ],
+          "note": "只填你确实看到的；看不清就选「看不清」，别猜。"
+        },
+        {
+          "key": "auto_paths",
+          "core": false,
+          "type": "path_list",
+          "label": "自动阶段路径图（可选，一图一条路径）",
+          "required": false,
+          "max_points_per_path": 4,
+          "allow_multiple_paths": true,
+          "max_paths": 3,
+          "note": "需要时才展开画；最多 3 条，一条一行。"
+        },
+        {
+          "key": "auto_park",
+          "core": true,
+          "type": "boolean",
+          "label": "自动阶段有没有停进 PARK",
+          "required": false
+        },
+        {
+          "key": "auto_shot_attempts",
+          "core": true,
+          "type": "number",
+          "label": "自动阶段往 HIVE 发射尝试次数",
+          "required": false,
+          "min": 0,
+          "max": 30
         },
         {
           "key": "auto_balls",
-          "core": false,
+          "core": true,
           "type": "number",
-          "label": "自动阶段估计投进几个球（花粉+花蜜合计）",
+          "label": "自动阶段命中数（投进 HIVE 的球数）",
           "required": false,
           "min": 0,
-          "max": 200
+          "max": 30
         },
         {
           "key": "auto_tips",
           "core": true,
           "type": "number",
-          "label": "自动阶段撞翻几个蜂巢（HIVE TIP，0–3）",
+          "label": "自动阶段撞翻蜂巢次数（HIVE TIP）",
           "required": false,
           "min": 0,
           "max": 3
         },
         {
-          "key": "teleop_balls",
+          "key": "teleop_route",
+          "core": true,
+          "type": "single_choice",
+          "label": "手动阶段主循环路线",
+          "required": false,
+          "options": [
+            {
+              "key": "through_hive",
+              "label": "穿篮（从两组 HIVE 中间的窄缝穿过）"
+            },
+            {
+              "key": "side_path",
+              "label": "走旁"
+            },
+            {
+              "key": "both",
+              "label": "两种都走"
+            },
+            {
+              "key": "unclear",
+              "label": "看不清"
+            }
+          ],
+          "extras": [
+            "teleop_paths"
+          ],
+          "note": "主循环 = 一场里跑得最多的一圈。"
+        },
+        {
+          "key": "teleop_paths",
+          "core": false,
+          "type": "path_list",
+          "label": "手动阶段路径图（可选，一图一条路径）",
+          "required": false,
+          "max_points_per_path": 4,
+          "allow_multiple_paths": true,
+          "max_paths": 3,
+          "note": "需要时才展开画；最多 3 条，一条一行。"
+        },
+        {
+          "key": "pollen_zone",
+          "core": true,
+          "type": "multi_choice",
+          "label": "小球热区（可多选）",
+          "required": false,
+          "options": [
+            {
+              "key": "near_corner",
+              "label": "近端角落"
+            },
+            {
+              "key": "far_corner",
+              "label": "远端角落"
+            },
+            {
+              "key": "midfield",
+              "label": "中场"
+            },
+            {
+              "key": "hive_front",
+              "label": "HIVE 前"
+            },
+            {
+              "key": "flower_zone",
+              "label": "花区"
+            },
+            {
+              "key": "loading_zone",
+              "label": "LOADING ZONE 旁"
+            },
+            {
+              "key": "unclear",
+              "label": "说不清 / 其他"
+            }
+          ],
+          "extras": [
+            "pollen_zone_dots"
+          ],
+          "help": "热区 = 他们小球主要在哪一块活动/捡球。"
+        },
+        {
+          "key": "pollen_zone_dots",
+          "core": false,
+          "type": "tap_dots",
+          "label": "小球热区打点（可选，最多 5 个点）",
+          "required": false,
+          "max_points": 5
+        },
+        {
+          "key": "nectar_zone",
+          "core": true,
+          "type": "multi_choice",
+          "label": "大球热区（可多选）",
+          "required": false,
+          "options": [
+            {
+              "key": "near_corner",
+              "label": "近端角落"
+            },
+            {
+              "key": "far_corner",
+              "label": "远端角落"
+            },
+            {
+              "key": "midfield",
+              "label": "中场"
+            },
+            {
+              "key": "hive_front",
+              "label": "HIVE 前"
+            },
+            {
+              "key": "flower_zone",
+              "label": "花区"
+            },
+            {
+              "key": "loading_zone",
+              "label": "LOADING ZONE 旁"
+            },
+            {
+              "key": "unclear",
+              "label": "说不清 / 其他"
+            }
+          ],
+          "extras": [
+            "nectar_zone_dots"
+          ],
+          "help": "大球 = NECTAR（红，9.1cm）。"
+        },
+        {
+          "key": "nectar_zone_dots",
+          "core": false,
+          "type": "tap_dots",
+          "label": "大球热区打点（可选，最多 5 个点）",
+          "required": false,
+          "max_points": 5
+        },
+        {
+          "key": "pollen_accuracy",
           "core": true,
           "type": "number",
-          "label": "手动阶段估计投进几个球（花粉+花蜜合计）",
+          "label": "小球命中率（%，0–100）",
           "required": false,
           "min": 0,
-          "max": 200
+          "max": 100,
+          "note": "直接填百分比；拿不准就留空，别填 0。"
+        },
+        {
+          "key": "nectar_accuracy",
+          "core": true,
+          "type": "number",
+          "label": "大球命中率（%，0–100）",
+          "required": false,
+          "min": 0,
+          "max": 100,
+          "note": "直接填百分比；拿不准就留空，别填 0。"
+        },
+        {
+          "key": "total_accuracy",
+          "core": true,
+          "type": "number",
+          "label": "总命中率（%，0–100）",
+          "required": false,
+          "min": 0,
+          "max": 100,
+          "note": "拿不准就留空，别填 0。"
+        },
+        {
+          "key": "score_focus",
+          "core": true,
+          "type": "single_choice",
+          "label": "得分侧重",
+          "required": false,
+          "options": [
+            {
+              "key": "flower",
+              "label": "花朵为主"
+            },
+            {
+              "key": "hive_tip",
+              "label": "翻蜂巢为主"
+            },
+            {
+              "key": "garden",
+              "label": "花园推球为主"
+            },
+            {
+              "key": "balanced",
+              "label": "均衡"
+            }
+          ]
         },
         {
           "key": "teleop_tips",
           "core": true,
           "type": "number",
-          "label": "手动阶段撞翻几次蜂巢（HIVE TIP，0–4）",
+          "label": "手动阶段撞翻蜂巢次数（HIVE TIP）",
           "required": false,
           "min": 0,
           "max": 4
         },
         {
-          "key": "flower_owned",
-          "core": false,
+          "key": "teleop_park",
+          "core": true,
           "type": "boolean",
-          "label": "有没有占住花（至少 1 朵）",
+          "label": "赛末有没有停进 LOADING ZONE（PARK）",
           "required": false,
-          "help": "手册 §10.5.2：花里最高的球是谁的颜色，整朵花连带里面的球都算他的。测试版只记有无，不记朵数（F-05 裁决）。"
+          "note": "BIOBUZZ 没有攀爬，结束阶段只有 PARK。"
         },
         {
-          "key": "can_push_garden",
-          "type": "boolean",
-          "label": "会不会往花园推球",
+          "key": "collision_effect",
+          "core": true,
+          "type": "multi_choice",
+          "label": "耐撞性（被撞后出现哪些问题，可多选）",
+          "required": false,
+          "options": [
+            {
+              "key": "yaw",
+              "label": "被顶后偏航"
+            },
+            {
+              "key": "drop",
+              "label": "掉球"
+            },
+            {
+              "key": "tip_over",
+              "label": "翻车（翻倒）"
+            },
+            {
+              "key": "fine",
+              "label": "被撞但没事"
+            },
+            {
+              "key": "not_hit",
+              "label": "没被撞过"
+            },
+            {
+              "key": "unclear",
+              "label": "看不清"
+            }
+          ]
+        },
+        {
+          "key": "interference_effect",
+          "core": true,
+          "type": "single_choice",
+          "label": "被干扰后命中率是否下降",
+          "required": false,
+          "options": [
+            {
+              "key": "no_interference",
+              "label": "没被干扰"
+            },
+            {
+              "key": "no_effect",
+              "label": "有干扰但没影响"
+            },
+            {
+              "key": "slight",
+              "label": "略有下降"
+            },
+            {
+              "key": "heavy",
+              "label": "明显下降"
+            },
+            {
+              "key": "blocked",
+              "label": "基本打不进"
+            },
+            {
+              "key": "unclear",
+              "label": "看不出"
+            }
+          ]
+        },
+        {
+          "key": "defense_positions",
+          "core": true,
+          "type": "multi_choice",
+          "label": "防守位置（可多选）",
+          "required": false,
+          "options": [
+            {
+              "key": "hive_front",
+              "label": "堵 HIVE 前"
+            },
+            {
+              "key": "flower_zone",
+              "label": "堵花区"
+            },
+            {
+              "key": "pickup_path",
+              "label": "堵拾取路线"
+            },
+            {
+              "key": "none",
+              "label": "不防守"
+            },
+            {
+              "key": "unclear",
+              "label": "看不清"
+            }
+          ]
+        },
+        {
+          "key": "summary",
+          "core": true,
+          "type": "text",
+          "label": "自由备注（结构等等）",
+          "required": false,
+          "max_length": 300
+        },
+        {
+          "key": "can_shoot_large",
           "core": false,
-          "help": "GARDEN 一球 1 分、可反复推，且不是保护区。测试版只记能力有无，不记数量（F-06 裁决）。"
+          "type": "boolean",
+          "label": "本场有没有真投进过大球（花蜜）",
+          "required": false
         },
         {
           "key": "teleop_score",
@@ -135,90 +435,36 @@
           "max": 500
         },
         {
-          "key": "shot_accuracy",
-          "core": true,
-          "type": "single_choice",
-          "label": "投篮准不准",
-          "required": false,
-          "options": [
-            {
-              "key": "no_shot",
-              "label": "基本没投"
-            },
-            {
-              "key": "low",
-              "label": "不太准（经常偏）"
-            },
-            {
-              "key": "medium",
-              "label": "一般"
-            },
-            {
-              "key": "high",
-              "label": "很准（几乎都进）"
-            }
-          ]
-        },
-        {
-          "key": "shoot_modes",
+          "key": "defense_rating",
           "core": false,
-          "type": "multi_choice",
-          "label": "能投哪些球",
+          "type": "number",
+          "label": "对手防守强度（0 不防 – 10 很硬）",
           "required": false,
-          "options": [
-            {
-              "key": "ball_pollen",
-              "label": "小球 / 花粉（POLLEN，黄，7.1cm）"
-            },
-            {
-              "key": "ball_nectar",
-              "label": "大球 / 花蜜（NECTAR，红，9.1cm）"
-            }
-          ]
+          "min": 0,
+          "max": 10
         },
         {
-          "key": "can_shoot_large",
+          "key": "speed_rating",
+          "core": false,
+          "type": "number",
+          "label": "速度印象（0 很慢 – 10 很快）",
+          "required": false,
+          "min": 0,
+          "max": 10
+        },
+        {
+          "key": "ball_jam",
           "core": false,
           "type": "boolean",
-          "label": "本场有没有真投进过大球（花蜜）",
+          "label": "有没有明显卡球 / 卡机构",
           "required": false
         },
         {
-          "key": "teleop_park",
+          "key": "fault_observed",
           "core": false,
           "type": "boolean",
-          "label": "比赛结束时有没有停进 Loading Zone（TELEOP PARK）",
-          "required": false,
-          "note": "BIOBUZZ 没有攀爬动作，结束阶段唯一动作是 PARK；AUTO 的 PARK 记在 auto_status 里"
-        },
-        {
-          "key": "score_methods",
-          "core": false,
-          "type": "multi_choice",
-          "label": "靠什么得分（可多选）",
-          "required": false,
-          "options": [
-            {
-              "key": "hive_tip",
-              "label": "撞翻蜂巢（HIVE TIP）"
-            },
-            {
-              "key": "flower",
-              "label": "投进花里（FLOWER）"
-            },
-            {
-              "key": "garden",
-              "label": "推进花园（GARDEN）"
-            },
-            {
-              "key": "cell",
-              "label": "蜂巢里留球（CELL）"
-            },
-            {
-              "key": "park",
-              "label": "停车（PARK / LEAVE）"
-            }
-          ]
+          "label": "有没有明显故障 / 停机 / 重启",
+          "required": false
         },
         {
           "key": "drivetrain",
@@ -250,62 +496,20 @@
           ]
         },
         {
-          "key": "ball_jam",
-          "core": true,
-          "type": "boolean",
-          "label": "有没有明显卡球 / 卡机构",
-          "required": false
-        },
-        {
-          "key": "speed_rating",
-          "core": false,
-          "type": "number",
-          "label": "速度印象（0 很慢 – 10 很快）",
-          "required": false,
-          "min": 0,
-          "max": 10
-        },
-        {
-          "key": "defense_rating",
-          "core": true,
-          "type": "number",
-          "label": "防守强度（0 不防守 – 10 很强硬）",
-          "required": false,
-          "min": 0,
-          "max": 10
-        },
-        {
-          "key": "fault_observed",
+          "key": "flower_owned",
           "core": false,
           "type": "boolean",
-          "label": "有没有明显故障 / 停机 / 重启",
-          "required": false
+          "label": "有没有占住花（至少 1 朵）",
+          "required": false,
+          "help": "手册 §10.5.2：花里最高的球是谁的颜色，整朵花连带里面的球都算他的。"
         },
         {
-          "key": "paths",
+          "key": "can_push_garden",
           "core": false,
-          "type": "path_list",
-          "label": "典型路径（一张图画一条，最多 5 条）",
+          "type": "boolean",
+          "label": "会不会往花园推球",
           "required": false,
-          "max_points_per_path": 4,
-          "allow_multiple_paths": true,
-          "max_paths": 5
-        },
-        {
-          "key": "tap_points",
-          "core": false,
-          "type": "tap_dots",
-          "label": "关键位置打点（最多 8 个点）",
-          "required": false,
-          "max_points": 8
-        },
-        {
-          "key": "summary",
-          "core": true,
-          "type": "text",
-          "label": "一句话总结这台机器人",
-          "required": false,
-          "max_length": 300
+          "help": "GARDEN 一球 1 分、可反复推，且不是保护区；只记能力有无。"
         }
       ]
     },

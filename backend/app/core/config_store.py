@@ -171,6 +171,24 @@ def _validate_forms_doc(doc: Any, errors: list[str]) -> dict[str, Any]:
                 continue
             seen.add(clean["key"])
             clean_fields.append(clean)
+        # D-118：extras 引用的子题必须真实存在，且不能嵌套（附加子题不再挂附加子题）
+        by_key = {f["key"]: f for f in clean_fields}
+        for field in clean_fields:
+            extras = field.get("extras")
+            if not isinstance(extras, list):
+                continue
+            for name in extras:
+                if not isinstance(name, str):
+                    continue
+                target = by_key.get(name)
+                if target is None:
+                    errors.append(
+                        f"{prefix}.fields[{field['key']}].extras: 引用了不存在的字段 {name!r}"
+                    )
+                elif target.get("extras"):
+                    errors.append(
+                        f"{prefix}.fields[{field['key']}].extras: 附加子题 {name!r} 不能再挂附加子题"
+                    )
         forms[form_type] = {**form_def, "fields": clean_fields}
 
     missing = [ft for ft in FORM_TYPES if ft not in forms]
@@ -241,6 +259,17 @@ def _validate_field(field: Any, prefix: str, errors: list[str]) -> dict[str, Any
         limit = field.get("max_points")
         if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0):
             errors.append(f"{prefix}.max_points: 必须是正整数")
+    # D-118：可选键 extras = 本题下方「更多（可选）」里挂的子题 key 列表
+    extras = field.get("extras")
+    if extras is not None:
+        if not isinstance(extras, list):
+            errors.append(f"{prefix}.extras: 必须是字段 key 数组")
+        else:
+            for ei, name in enumerate(extras):
+                if not isinstance(name, str) or not name:
+                    errors.append(f"{prefix}.extras[{ei}]: 必须是非空字段 key")
+                elif name == key:
+                    errors.append(f"{prefix}.extras[{ei}]: 不能引用自己")
     return dict(field)
 
 

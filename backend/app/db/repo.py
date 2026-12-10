@@ -271,6 +271,10 @@ def team_visible_images(conn: sqlite3.Connection, team_key: str, limit: int = 10
 CONFLICT_EXCLUDE = {
     "paths",
     "tap_points",
+    "auto_paths",
+    "teleop_paths",
+    "pollen_zone_dots",
+    "nectar_zone_dots",
     "summary",
     "oral_note",
     "pit_photos",

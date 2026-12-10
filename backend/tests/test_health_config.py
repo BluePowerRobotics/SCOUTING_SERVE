@@ -23,7 +23,7 @@ def test_health_reports_db_and_capabilities(client):
     assert body["status"] == "ok"
     assert body["db"] == "ok"
     assert body["schema_ver"] == 1
-    assert body["config_ver"] == "0.1.1"
+    assert body["config_ver"] == "0.1.2"
     assert body["json1"] is True
     assert body["wal"] is True
     assert body["vacuum_into"] is True
@@ -48,7 +48,7 @@ def test_forms_document_shape(client):
     assert resp.status_code == 200
     body = resp.json()
     assert set(body) == {"config_ver", "forms"}
-    assert body["config_ver"] == "0.1.1"
+    assert body["config_ver"] == "0.1.2"
     forms = body["forms"]
     assert set(forms) == {"on_field", "off_field", "direct"}
     for form_type, form in forms.items():
@@ -64,6 +64,22 @@ def test_forms_document_shape(client):
                 assert field["options"], f"{field['key']} 缺 options"
                 for option in field["options"]:
                     assert option["key"] and option["label"]
+
+
+def test_on_field_extras_are_declared_and_exist(client):
+    """D-118：父题 extras 引用的子题必须真实存在，且挂在正确的阶段题下。"""
+    forms = client.get("/api/config/forms").json()["forms"]
+    by_key = {field["key"]: field for field in forms["on_field"]["fields"]}
+    expected = {
+        "auto_path_id": ["auto_paths"],
+        "teleop_route": ["teleop_paths"],
+        "pollen_zone": ["pollen_zone_dots"],
+        "nectar_zone": ["nectar_zone_dots"],
+    }
+    for parent, children in expected.items():
+        assert by_key[parent]["extras"] == children
+        for child in children:
+            assert child in by_key
 
 
 def test_forms_etag_returns_304(client):

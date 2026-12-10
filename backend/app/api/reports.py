@@ -39,8 +39,9 @@ SCORE_FIELD = "teleop_score"
 AUTO_BALLS_FIELD = "auto_balls"
 CAN_SHOOT_FIELD = "can_shoot_large"
 DEFENSE_FIELD = "defense_rating"
-PATHS_FIELD = "paths"
-TAP_FIELD = "tap_points"
+# D-119：路径/打点拆进阶段题；旧记录的 paths / tap_points 仍然读，历史图不因改名消失
+PATHS_FIELDS = ("auto_paths", "teleop_paths", "paths")
+TAP_FIELDS = ("pollen_zone_dots", "nectar_zone_dots", "tap_points")
 
 # 简报的展示上限（超过时前端写「另有 N 条未显示」，不再静默截断）：
 # 赛前只看 5 条冲突容易漏掉真正打架的字段；路径/打点是场上信息，多留一些。
@@ -277,9 +278,13 @@ def team_report(
         scores, _ = _numbers(rows, SCORE_FIELD, bounds)
         paths: list[dict[str, Any]] = []
         for row in rows:
+            payload = payload_of(row)
             # 库内 shape 可能是契约对象（{"points":[...]}）或历史裸点数组，读取侧统一还原成点数组
-            for points in extract_path_list(payload_of(row).get(PATHS_FIELD)):
-                paths.append({"points": points, "response_id": row["id"], "submitter": row["submitter"]})
+            for field_key in PATHS_FIELDS:
+                for points in extract_path_list(payload.get(field_key)):
+                    paths.append(
+                        {"points": points, "response_id": row["id"], "submitter": row["submitter"]}
+                    )
         latest = max(rows, key=lambda r: (r["created_at"], r["id"]))
         matches.append(
             {
@@ -339,43 +344,47 @@ def _opponent_payload(
     image_items = [attachment_dict(row) for row in team_visible_images(conn, team_key, limit=6)]
 
     paths: list[dict[str, Any]] = []
-    # 同一条答卷里可能塞了多条路径（paths 是数组），按 (match_label, submitter, 点集指纹)
+    # 同一条答卷里可能塞了多条路径（每个路径字段都是数组），按 (match_label, submitter, 点集指纹)
     # 去重：赛场上多人各画一条是正常的，但同一人同一场重复导入会原样出现两次。
     seen_paths: set[tuple[str, str, str]] = set()
     paths_total = 0
     for row in rows:
+        payload = payload_of(row)
         # 契约形状 [{"points":[...]}] 与历史裸点数组都兼容（校验层已统一，但老数据可能还在）
-        for points in extract_path_list(payload_of(row).get(PATHS_FIELD)):
-            fingerprint = json.dumps(points, sort_keys=True, ensure_ascii=False)
-            dedup_key = (str(row["match_label"] or ""), str(row["submitter"] or ""), fingerprint)
-            if dedup_key in seen_paths:
-                continue
-            seen_paths.add(dedup_key)
-            paths_total += 1
-            if len(paths) >= TACTIC_PATHS_LIMIT:
-                continue
-            paths.append(
-                {
-                    "match_label": row["match_label"],
-                    "points": points,
-                    "submitter": row["submitter"],
-                }
-            )
-    # 关键位置打点（tap_points）：492/580 条记录都填了，但此前完全没进简报。
-    # tap_points 是**单个点集**（{"points":[...]}），不是路径数组，所以用 extract_points，
+        for field_key in PATHS_FIELDS:
+            for points in extract_path_list(payload.get(field_key)):
+                fingerprint = json.dumps(points, sort_keys=True, ensure_ascii=False)
+                dedup_key = (str(row["match_label"] or ""), str(row["submitter"] or ""), fingerprint)
+                if dedup_key in seen_paths:
+                    continue
+                seen_paths.add(dedup_key)
+                paths_total += 1
+                if len(paths) >= TACTIC_PATHS_LIMIT:
+                    continue
+                paths.append(
+                    {
+                        "match_label": row["match_label"],
+                        "points": points,
+                        "submitter": row["submitter"],
+                    }
+                )
+    # 关键位置打点（D-119：小球热区/大球热区各一张，旧记录的 tap_points 也读）。
+    # 每个 tap_dots 字段是**单个点集**（{"points":[...]}），不是路径数组，所以用 extract_points，
     # 并且一场只有一份「关键位置图」，按记录人各画一张没有意义 —— 这里直接合并成一张图。
     tap_points: list[list[float]] = []
     tap_seen: set[str] = set()
     tap_points_total = 0
     for row in rows:
-        for point in extract_points(payload_of(row).get(TAP_FIELD)):
-            fingerprint = json.dumps(point, sort_keys=True, ensure_ascii=False)
-            if fingerprint in tap_seen:
-                continue
-            tap_seen.add(fingerprint)
-            tap_points_total += 1
-            if len(tap_points) < TACTIC_TAP_LIMIT:
-                tap_points.append(point)
+        payload = payload_of(row)
+        for field_key in TAP_FIELDS:
+            for point in extract_points(payload.get(field_key)):
+                fingerprint = json.dumps(point, sort_keys=True, ensure_ascii=False)
+                if fingerprint in tap_seen:
+                    continue
+                tap_seen.add(fingerprint)
+                tap_points_total += 1
+                if len(tap_points) < TACTIC_TAP_LIMIT:
+                    tap_points.append(point)
 
     raw_conflicts = field_conflicts(
         [{"payload": payload_of(row), "submitter": row["submitter"]} for row in rows]

@@ -1,0 +1,72 @@
+import { useState } from 'react';
+import type { FieldDef, FieldValue, FormImages, FormValues } from '../api/types';
+import { FieldRenderer } from './FieldRenderer';
+
+interface FieldExtrasProps {
+  /** 父题 key，仅用于 aria-controls / data-testid */
+  parentKey: string;
+  fields: FieldDef[];
+  values: FormValues;
+  images: FormImages;
+  onValueChange: (key: string, value: FieldValue) => void;
+  onImagesChange: (key: string, files: File[]) => void;
+  disabled?: boolean;
+}
+
+/**
+ * D-118：题目下方可展开的「更多（可选）」附加子题。
+ * 折叠状态只活在当前填写页，和顶层「更多（视情况填写）」同一思路，不写 localStorage。
+ */
+export function FieldExtras({
+  parentKey,
+  fields,
+  values,
+  images,
+  onValueChange,
+  onImagesChange,
+  disabled,
+}: FieldExtrasProps) {
+  const [open, setOpen] = useState(false);
+
+  if (fields.length === 0) return null;
+
+  return (
+    <div className="field-extras" data-testid={`extras-${parentKey}`}>
+      <button
+        type="button"
+        className={`extras-toggle${open ? ' is-open' : ''}`}
+        aria-expanded={open}
+        aria-controls={`extras-body-${parentKey}`}
+        data-testid={`extras-toggle-${parentKey}`}
+        disabled={disabled}
+        onClick={() => setOpen((previous) => !previous)}
+      >
+        <span className="extras-toggle-label">更多（可选）</span>
+        <span className="extras-count">{fields.length} 项</span>
+        <span className="extras-chevron" aria-hidden="true">
+          ▾
+        </span>
+      </button>
+      <div
+        id={`extras-body-${parentKey}`}
+        className="extras-body"
+        data-testid={`extras-body-${parentKey}`}
+        hidden={!open}
+      >
+        {open
+          ? fields.map((field) => (
+              <FieldRenderer
+                key={field.key}
+                field={field}
+                value={values[field.key]}
+                images={images[field.key] ?? []}
+                onValueChange={onValueChange}
+                onImagesChange={onImagesChange}
+                disabled={disabled}
+              />
+            ))
+          : null}
+      </div>
+    </div>
+  );
+}

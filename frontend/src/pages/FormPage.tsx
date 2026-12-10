@@ -19,6 +19,7 @@ import type {
   SubmitResponse,
   Team,
 } from '../api/types';
+import { FieldExtras } from '../components/FieldExtras';
 import { FieldRenderer, countImages } from '../components/FieldRenderer';
 import { MemberPicker } from '../components/MemberPicker';
 import { PageShell } from '../components/PageShell';
@@ -30,6 +31,7 @@ import { useMembers } from '../state/members';
 import {
   buildPayload,
   checkNumber,
+  isFieldVisible,
   normalizeDotsValue,
   normalizePathValue,
   payloadToValues,
@@ -245,8 +247,24 @@ export function FormPage({ formType }: FormPageProps) {
 
   const formDef = formsData?.forms?.[formType] ?? null;
   const fields = useMemo(() => visibleFields(formDef?.fields ?? []), [formDef]);
-  const coreFields = useMemo(() => fields.filter((field) => field.core === true), [fields]);
-  const moreFields = useMemo(() => fields.filter((field) => field.core !== true), [fields]);
+  const fieldsByKey = useMemo(
+    () => new Map(fields.map((field) => [field.key, field] as const)),
+    [fields],
+  );
+  // D-118：被父题 extras 引用的字段挂在该题下方，不再进顶层必看/更多区
+  const extraKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const field of fields) {
+      for (const key of field.extras ?? []) keys.add(key);
+    }
+    return keys;
+  }, [fields]);
+  const topFields = useMemo(
+    () => fields.filter((field) => !extraKeys.has(field.key)),
+    [fields, extraKeys],
+  );
+  const coreFields = useMemo(() => topFields.filter((field) => field.core === true), [topFields]);
+  const moreFields = useMemo(() => topFields.filter((field) => field.core !== true), [topFields]);
   const hasCore = coreFields.length > 0;
   const draftKey = useMemo(
     () =>
@@ -830,17 +848,42 @@ export function FormPage({ formType }: FormPageProps) {
     );
   }
 
-  const renderFieldCard = (field: FieldDef) => (
-    <FieldRenderer
-      key={field.key}
-      field={field}
-      value={values[field.key]}
-      images={images[field.key] ?? []}
-      onValueChange={setValue}
-      onImagesChange={setFieldImages}
-      disabled={submitting}
-    />
-  );
+  const resolveExtras = (field: FieldDef): FieldDef[] => {
+    if (!field.extras || field.extras.length === 0) return [];
+    const resolved: FieldDef[] = [];
+    for (const key of field.extras) {
+      const candidate = fieldsByKey.get(key);
+      if (candidate && isFieldVisible(candidate)) resolved.push(candidate);
+    }
+    return resolved;
+  };
+
+  const renderFieldCard = (field: FieldDef) => {
+    const extras = resolveExtras(field);
+    return (
+      <div className="field-with-extras" key={field.key}>
+        <FieldRenderer
+          field={field}
+          value={values[field.key]}
+          images={images[field.key] ?? []}
+          onValueChange={setValue}
+          onImagesChange={setFieldImages}
+          disabled={submitting}
+        />
+        {extras.length > 0 ? (
+          <FieldExtras
+            parentKey={field.key}
+            fields={extras}
+            values={values}
+            images={images}
+            onValueChange={setValue}
+            onImagesChange={setFieldImages}
+            disabled={submitting}
+          />
+        ) : null}
+      </div>
+    );
+  };
 
   /* ---------------- 填表 ---------------- */
   return (

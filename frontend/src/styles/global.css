@@ -936,6 +936,78 @@ select.text-input {
   display: none;
 }
 
+/* D-118：挂在某一题下方的「更多（可选）」附加子题 */
+.field-with-extras {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.field-extras {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.extras-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px dashed #b9d4ff;
+  border-radius: var(--radius-sm);
+  background: var(--blue-050);
+  color: var(--blue-900);
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.extras-toggle:active:not(:disabled) {
+  background: var(--blue-100);
+}
+
+.extras-toggle-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.extras-count {
+  flex: 0 0 auto;
+  color: var(--blue-700);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.extras-chevron {
+  flex: 0 0 auto;
+  display: inline-block;
+  font-size: 16px;
+  line-height: 1;
+  transform: rotate(0deg);
+}
+
+.extras-toggle.is-open .extras-chevron {
+  transform: rotate(180deg);
+}
+
+.extras-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-left: 10px;
+  border-left: 3px solid var(--blue-100);
+}
+
+.extras-body[hidden] {
+  display: none;
+}
+
+
 .field-head {
   display: flex;
   align-items: flex-start;

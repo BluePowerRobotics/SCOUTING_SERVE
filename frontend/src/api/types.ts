@@ -37,6 +37,8 @@ export interface FieldDef {
   max_paths?: number;
   allow_multiple_paths?: boolean;
   note?: string;
+  /** D-118：附加子题 key。被引用的字段在该题下方折叠成「更多（可选）」，不进顶层必看/更多区。 */
+  extras?: string[];
 }
 
 export interface FormDef {

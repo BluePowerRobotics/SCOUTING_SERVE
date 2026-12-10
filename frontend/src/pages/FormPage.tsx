@@ -256,6 +256,9 @@ export function FormPage({ formType }: FormPageProps) {
     [formType, teamKey, member],
   );
 
+  /* 当前场次：所有 Hook 必须放在任何提前 return 之前（React #310）。 */
+  const currentMatch = useMemo(() => pickCurrentMatch(matchItems), [matchItems]);
+
   /* ---------------- 队伍名单（加载失败退化为手输） ---------------- */
   useEffect(() => {
     let alive = true;
@@ -826,8 +829,6 @@ export function FormPage({ formType }: FormPageProps) {
       </PageShell>
     );
   }
-
-  const currentMatch = useMemo(() => pickCurrentMatch(matchItems), [matchItems]);
 
   const renderFieldCard = (field: FieldDef) => (
     <FieldRenderer

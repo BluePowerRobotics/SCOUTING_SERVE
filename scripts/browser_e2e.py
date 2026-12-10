@@ -1293,7 +1293,8 @@ def main() -> int:
 
         matches_csv = (
             "match_label,match_no,scheduled_at,red_1,red_2,blue_1,blue_2\n"
-            "Q-12,12,2026-12-10T09:00:00+08:00,19725,21001,21002,\n"
+            # 我方 19725 放蓝方，红方 21001/21002 才是两个「对面」；红蓝同色才是友军（B21 要验 2 个对手）。
+            "Q-12,12,2099-12-10T09:00:00+08:00,21001,21002,19725,\n"
         ).encode("utf-8")
         st, imp = http_multipart("/api/matches/import", "file", "matches.csv", matches_csv)
         check(

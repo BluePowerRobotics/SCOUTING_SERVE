@@ -538,6 +538,10 @@ function OpponentCard({
     },
   );
   const conflicts = Array.isArray(opponent.conflicts) ? opponent.conflicts : [];
+  // 被丢掉的越界取值（如 auto_tips 填 7，字段声明 0–3）。后端已从矛盾块剔除，
+  // 这里必须写出来，否则队员会以为记录被吞了。
+  const outOfRangeConflicts =
+    typeof opponent.out_of_range_conflicts === 'number' ? opponent.out_of_range_conflicts : 0;
   const rawPaths = Array.isArray(opponent.paths?.on_field) ? opponent.paths.on_field : [];
   // 同一人同一场可能画了多条路径（一次记录里存多段）。前端按「场次 + 记录人」归成一组，
   // 组内再编号，避免 6 条路径全被叫成「1」「2」「3」让人以为重复录入了。
@@ -582,6 +586,15 @@ function OpponentCard({
   const matchesSeen = Number.isFinite(opponent.matches_seen)
     ? opponent.matches_seen
     : capabilities.record_count;
+  // 越界被剔除的得分样本数。0/缺省都当「没有」，避免给每张卡都加一句噪音。
+  const excludedScoreN =
+    typeof capabilities.excluded_score_n === 'number' && capabilities.excluded_score_n > 0
+      ? capabilities.excluded_score_n
+      : 0;
+  // 「一条样本都没有」和「样本少」是两件事，措辞必须分开：
+  // 前者该直接说「还没有记录」，后者才提示「样本少，仅供参考」。
+  const hasScoreSamples = (capabilities.avg_score_n ?? 0) > 0;
+  const hasLargeSamples = (capabilities.can_shoot_large_sample_n ?? 0) > 0;
 
   const teamName = opponent.team_name?.trim() || '';
 
@@ -609,8 +622,17 @@ function OpponentCard({
           <dt>场均得分</dt>
           <dd>{formatNumber(capabilities.avg_score)}</dd>
           <small>
-            {formatSample(capabilities.avg_score_n)}
-            {isThinSample(capabilities.avg_score_n) ? ' · 样本少' : ''}
+            {/* 没有样本时只写「暂无数据」就够了：再挂一句「n=0 · 样本少」
+                是把「无」当成「少」，看台上反而多一行噪音。 */}
+            {hasScoreSamples ? (
+              <>
+                {formatSample(capabilities.avg_score_n)}
+                {isThinSample(capabilities.avg_score_n) ? ' · 样本少' : ''}
+                {excludedScoreN > 0 ? ` · 另有 ${excludedScoreN} 条越界未计` : ''}
+              </>
+            ) : (
+              '还没有记录'
+            )}
           </small>
         </div>
         <div
@@ -619,8 +641,14 @@ function OpponentCard({
           <dt>大球命中率</dt>
           <dd>{formatPercent(capabilities.can_shoot_large_rate)}</dd>
           <small>
-            {formatSample(capabilities.can_shoot_large_sample_n)}
-            {isThinSample(capabilities.can_shoot_large_sample_n) ? ' · 样本少' : ''}
+            {hasLargeSamples ? (
+              <>
+                {formatSample(capabilities.can_shoot_large_sample_n)}
+                {isThinSample(capabilities.can_shoot_large_sample_n) ? ' · 样本少' : ''}
+              </>
+            ) : (
+              '还没有记录'
+            )}
           </small>
         </div>
         <div className="tactic-stat">
@@ -715,6 +743,13 @@ function OpponentCard({
               {formatConflictValues(conflict, fieldMap)}
             </p>
           ))}
+          {/* 越界值被后端剔除后，这里必须留一句说明，否则「记录 13 份但只看得到 12 票」
+              会被当成丢数据。 */}
+          {outOfRangeConflicts > 0 ? (
+            <p className="tactic-conflict-note">
+              另有 {outOfRangeConflicts} 个超出该字段允许范围的填法未列出（已不计入统计）。
+            </p>
+          ) : null}
         </div>
       ) : null}
 

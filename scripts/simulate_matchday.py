@@ -56,6 +56,43 @@ def _req(method: str, url: str, body: Any = None, headers: dict | None = None) -
 
 
 # ------------------------------------------------------- payload 生成器
+
+# 每个文本字段自己的语料池：字段问什么就答什么。
+# 共用一个池子会让「发射机构细节」出现「备件齐全，卡球少」这种答非所问的内容，
+# 简报读起来像坏了（实测被用户当成 bug 报上来）。
+_TEXT_POOLS: dict[str, list[str]] = {
+    "summary": [
+        "快、稳，自动只撞蜂巢",
+        "自动稳定拿 3 个蜂巢，遥操补球慢",
+        "底盘扎实但转向迟，容易被贴防",
+        "发射准头好，卡球后自救慢",
+        "整体一般，自动阶段常空跑",
+    ],
+    "launcher_detail": [
+        "双飞轮，射程够远，但压球不稳",
+        "单飞轮加弹射，近台很准，远台掉速",
+        "双飞轮可调仰角，蜂窝球基本不空",
+        "弹射式，出球快但连发会卡",
+    ],
+    "oral_note": [
+        "快、稳，自动只撞蜂巢",
+        "自动阶段偏保守，主要靠遥操拿分",
+        "防守很凶，会主动顶人",
+        "底盘打滑，转弯慢，抢球常被挤开",
+    ],
+    "t_text": [
+        "一行短文本样例",
+        "带数字 123 的短句",
+        "含标点，逗号、顿号、句号。",
+    ],
+    "t_text_long": [
+        "第一行\n第二行\n第三行",
+        '带引号 "双引号" 与 \'单引号\' 的文本',
+        "很长的一段话，用来测试换行与折行是否正常，避免长文本把卡片撑破。\n第二段继续。",
+    ],
+}
+
+
 def make_png(w: int = 12, h: int = 9, tint: int = 0) -> bytes:
     """纯标准库生成一张最小 PNG（模拟队员现场拍的照片）。"""
     import struct
@@ -148,9 +185,15 @@ def build_payload(form_def: dict, rng: random.Random, profile: dict[str, float] 
             level = (profile or {}).get(_LEVEL_BY_FIELD.get(key, ""), rng.random())
             payload[key] = rng.random() < (0.15 + 0.75 * level)
         elif ftype == "text":
-            payload[key] = rng.choice(
-                ["快、稳，自动只撞蜂巢", "双飞轮，射程够远", "底盘打滑，转弯慢", "备件齐全，卡球少"]
-            )
+            # 文本字段各有各的语义，混用一个池子会让「发射机构细节」出现
+            # 「备件齐全，卡球少」这种答非所问的内容，简报读起来像坏了。
+            pool = _TEXT_POOLS.get(key)
+            if pool:
+                payload[key] = rng.choice(pool)
+            else:
+                payload[key] = rng.choice(
+                    ["快、稳，自动只撞蜂巢", "双飞轮，射程够远", "底盘打滑，转弯慢", "备件齐全，卡球少"]
+                )
         elif ftype == "path_list":
             n_paths = rng.randint(1, 2)
             payload[key] = [

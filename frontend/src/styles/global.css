@@ -2390,6 +2390,14 @@ select.text-input {
   overflow-wrap: anywhere;
 }
 
+/* 越界值的说明行：要比正文轻，但不能看不见——它是「为什么票数少于记录数」的唯一解释。 */
+.tactic-conflict-note {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  opacity: 0.75;
+}
+
 .tactic-photos {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

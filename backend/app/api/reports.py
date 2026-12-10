@@ -122,6 +122,46 @@ def _on_field_rows(conn: sqlite3.Connection, team_key: str | None = None) -> lis
     return conn.execute(sql, params).fetchall()
 
 
+def _drop_out_of_range_conflicts(
+    conflicts: list[dict[str, Any]],
+    bounds: dict[str, tuple[float | None, float | None]] | None,
+) -> tuple[list[dict[str, Any]], int]:
+    """丢掉矛盾块里超出字段声明范围的取值。
+
+    均值早就按 ``bounds`` 剔除了越界样本，矛盾块却原样列出，于是同一页出现
+    「标签写 0–3、票数写 7」这种自相矛盾的画面。返回 (清洗后的条目, 被丢掉的取值个数)。
+    """
+    if not bounds:
+        return conflicts, 0
+    kept: list[dict[str, Any]] = []
+    dropped = 0
+    for item in conflicts:
+        lo, hi = bounds.get(str(item.get("field")), (None, None))
+        if lo is None and hi is None:
+            kept.append(item)
+            continue
+        values = list(item.get("values") or [])
+        counts = list(item.get("counts") or [])
+        keep_values: list[Any] = []
+        keep_counts: list[int] = []
+        for index, value in enumerate(values):
+            out = isinstance(value, (int, float)) and not isinstance(value, bool) and (
+                (lo is not None and float(value) < lo) or (hi is not None and float(value) > hi)
+            )
+            if out:
+                dropped += 1
+                continue
+            keep_values.append(value)
+            if index < len(counts):
+                keep_counts.append(counts[index])
+        # 越界值去掉后若只剩一种说法，它就不再是「不一致」，整条退出矛盾块。
+        if len(keep_values) >= 2:
+            kept.append({**item, "values": keep_values, "counts": keep_counts})
+        elif keep_values:
+            dropped += 1
+    return kept, dropped
+
+
 def _stats(rows: list[sqlite3.Row], bounds: dict[str, tuple[float | None, float | None]] | None = None) -> dict[str, Any]:
     scores, dropped_scores = _numbers(rows, SCORE_FIELD, bounds)
     auto, _ = _numbers(rows, AUTO_BALLS_FIELD, bounds)
@@ -363,6 +403,10 @@ def _opponent_payload(
         }
         for item in (real + merged)[:5]
     ]
+    # 越界值（如 auto_tips 填了 7，字段声明是 0–3）不能进「多人填写不一致」：
+    # 均值早已按 bounds 剔除，矛盾块却原样列出，于是同一页出现「标签写 0–3、票数写 7」，
+    # 队员会以为表格或字段说明错了。这里把越界取值整条丢弃并计数，交由前端注明。
+    conflicts, out_of_range_conflicts = _drop_out_of_range_conflicts(conflicts, bounds)
     return {
         "team_key": team_key,
         "team_name": team_row["team_name"] if team_row else None,
@@ -381,6 +425,9 @@ def _opponent_payload(
         "paths": {"on_field": paths},
         "tap_points": tap_points,
         "conflicts": conflicts,
+        # 被丢掉的越界取值个数：前端据此写「另有 N 个越界值未列出」，
+        # 否则队员会以为记录被吞了（D-097 的口径一致原则）。
+        "out_of_range_conflicts": out_of_range_conflicts,
         # 「看过几场」≠「记录数」：一场可能 5 个人填，也可能 1 个人填 3 遍。
         # 赛前判断可信度看的是前者，所以单独给出去重后的场次数。
         "matches_seen": len({str(row["match_label"]) for row in rows if row["match_label"]}),

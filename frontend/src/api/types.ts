@@ -163,6 +163,8 @@ export interface TacticImageItem {
 export interface TacticCapabilities {
   avg_score?: number | null;
   avg_score_n?: number | null;
+  /** 因超出字段允许范围而被剔除的得分样本数：不说明的话，「n=9 但 14 份记录」看着像丢数据。 */
+  excluded_score_n?: number | null;
   can_shoot_large_rate?: number | null;
   can_shoot_large_sample_n?: number | null;
   avg_defense?: number | null;
@@ -209,6 +211,11 @@ export interface TacticOpponent {
   summaries?: TacticSummaryItem[];
   /** 关键位置打点（合并后的去重点集，最多 12 个）。 */
   tap_points?: NormPoint[];
+  /**
+   * 矛盾块里被丢掉的越界取值个数（如 auto_tips 填了 7，字段声明是 0–3）。
+   * 不注明的话，队员会以为记录被吞了。
+   */
+  out_of_range_conflicts?: number;
 }
 
 /** 我方队号与同场队伍的关系：self=我方，ally=同盟（同色），opponent=对手（异色）。 */

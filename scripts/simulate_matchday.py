@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import random
+import random as random_module  # 别名：调用方常把局部变量命名成 random，会遮蔽模块名
 import sys
 import time
 import urllib.error
@@ -81,7 +82,51 @@ def make_png(w: int = 12, h: int = 9, tint: int = 0) -> bytes:
     )
 
 
-def build_payload(form_def: dict, rng: random.Random) -> dict:
+# 字段 → 队伍水平维度。只映射「能反映这支队强不强」的字段；
+# 没列进来的字段（比如 teleop_tips 这种受规则上限约束的）仍然均匀取值。
+_LEVEL_BY_FIELD = {
+    "auto_balls": "auto_level",
+    "teleop_balls": "score_level",
+    "teleop_score": "score_level",
+    "speed_rating": "speed_level",
+    "defense_rating": "defense_level",
+    "can_shoot_large": "shoot_level",
+    "teleop_park": "auto_level",
+    "flower_owned": "score_level",
+}
+
+
+def team_profile(rng: random.Random, team_key: str) -> dict[str, float]:
+    """给每支队一个稳定的「真实水平」，让同一支队各场数据互相自洽。
+
+    纯按字段上下限均匀取值的模拟数据看着像真数据，但一算场均就露馅：
+    同一支队能一场 0 分一场 500 分（极差 500），「场均得分」这个指标也就失去意义，
+    而简报最靠它给对手排队。这里给每队抽一个固定实力档，
+    各场围绕它波动，这样多场观察才真的能收敛出一个可信的估计。
+    """
+    # 用独立的 Random 实例，保证「同一支队在任何一次运行里水平一致」。
+    # 注意：调用方把局部变量命名为 random，会遮蔽模块名，所以这里取模块级别名。
+    anchor = random_module.Random(f"team-{team_key}")
+    return {
+        "score_level": anchor.uniform(0.15, 0.92),      # 手动得分水平
+        "auto_level": anchor.uniform(0.1, 0.9),          # 自动阶段水平
+        "defense_level": anchor.uniform(0.0, 1.0),
+        "speed_level": anchor.uniform(0.0, 1.0),
+        "shoot_level": anchor.uniform(0.0, 1.0),
+    }
+
+
+def scaled_number(field: dict, level: float, rng: random.Random, spread: float = 0.18) -> int:
+    """在「队伍水平 ± 波动」的范围内取值，而不是在整个上下限里瞎抽。"""
+    lo = int(field.get("min", 0))
+    hi = int(field.get("max", 10))
+    center = lo + (hi - lo) * level
+    jitter = (hi - lo) * spread
+    value = rng.uniform(center - jitter, center + jitter)
+    return max(lo, min(hi, int(round(value))))
+
+
+def build_payload(form_def: dict, rng: random.Random, profile: dict[str, float] | None = None) -> dict:
     """按 forms.json 的字段定义随机生成一份合法 payload。"""
     payload: dict[str, Any] = {}
     for field in form_def["fields"]:
@@ -96,11 +141,12 @@ def build_payload(form_def: dict, rng: random.Random) -> dict:
             picks = rng.sample(field["options"], rng.randint(1, len(field["options"])))
             payload[key] = [p["key"] for p in picks]
         elif ftype == "number":
-            lo = field.get("min", 0)
-            hi = field.get("max", 10)
-            payload[key] = rng.randint(int(lo), int(hi))
+            level = (profile or {}).get(_LEVEL_BY_FIELD.get(key, ""), rng.random())
+            payload[key] = scaled_number(field, level, rng)
         elif ftype == "boolean":
-            payload[key] = rng.random() < 0.5
+            # 能力类布尔也跟队伍水平走：强队的 can_shoot_large 更可能为真
+            level = (profile or {}).get(_LEVEL_BY_FIELD.get(key, ""), rng.random())
+            payload[key] = rng.random() < (0.15 + 0.75 * level)
         elif ftype == "text":
             payload[key] = rng.choice(
                 ["快、稳，自动只撞蜂巢", "双飞轮，射程够远", "底盘打滑，转弯慢", "备件齐全，卡球少"]
@@ -161,10 +207,11 @@ def main() -> int:
 
     def one_submission(member: str, form_type: str) -> tuple[bool, str]:
         form_def = forms[form_type]
-        payload = build_payload(form_def, random)
+        team_key = random.choice(team_keys)
+        payload = build_payload(form_def, random, team_profile(random, team_key))
         body: dict[str, Any] = {
             "form_type": form_type,
-            "team_key": random.choice(team_keys),
+            "team_key": team_key,
             "submitter": member,
             "payload": payload,
         }

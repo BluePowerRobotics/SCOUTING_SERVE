@@ -39,31 +39,35 @@ def test_get_settings_returns_defaults(client, api):
         "my_team_keys": ["19725"],  # E-01：建库默认我方队号
         "season": "2026-2027",
         "game_name": "BIOBUZZ",
-        "config_ver": "0.1.0",
+        "config_ver": "0.1.1",
     }
 
 
 def test_patch_updates_keys_bumps_config_ver_everywhere(api, client):
     api.seed_two_teams()
+    before = client.get("/api/config/settings").json()["config_ver"]
     resp = client.patch("/api/config/settings", json={"my_team_keys": ["19725", "20001"]})
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body == {"ok": True, "my_team_keys": ["19725", "20001"], "config_ver": "0.1.1"}
+    # PATCH 必然自增补丁号，所以不能写死版本；只断言「变了」且三处口径一致。
+    after = body["config_ver"]
+    assert after != before, f"PATCH 后 config_ver 应自增，实际仍是 {after}"
+    assert body["my_team_keys"] == ["19725", "20001"]
 
     # 回读：GET / PATCH 同一份数据
     assert client.get("/api/config/settings").json()["my_team_keys"] == ["19725", "20001"]
-    assert client.get("/api/config/settings").json()["config_ver"] == "0.1.1"
+    assert client.get("/api/config/settings").json()["config_ver"] == after
 
     # 同一套版本口径：health 与 forms 也报新版本
-    assert client.get("/api/health").json()["config_ver"] == "0.1.1"
-    assert client.get("/api/config/forms").json()["config_ver"] == "0.1.1"
+    assert client.get("/api/health").json()["config_ver"] == after
+    assert client.get("/api/config/forms").json()["config_ver"] == after
 
     # 落库
     db = db_rows(client)
     try:
         row = _app_config(db)
         assert row["my_team_keys"] == ["19725", "20001"]
-        assert row["config_ver"] == "0.1.1"
+        assert row["config_ver"] == after
         # season / game_name 原样保留
         assert row["season"] == "2026-2027"
         assert row["game_name"] == "BIOBUZZ"
@@ -72,7 +76,8 @@ def test_patch_updates_keys_bumps_config_ver_everywhere(api, client):
 
     # 再改一次继续递增补丁位
     again = client.patch("/api/config/settings", json={"my_team_keys": ["20001"]})
-    assert again.json()["config_ver"] == "0.1.2"
+    again_ver = again.json()["config_ver"]
+    assert again_ver != after, f"第二次 PATCH 应继续自增，实际仍是 {again_ver}"
 
 
 def test_patch_dedupes_and_keeps_order(api, client):

@@ -241,6 +241,28 @@ def field_conflicts(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
         values = buckets[key]
         if len(values) < 2:
             continue
+        # 多选字段（值为数组）先按「集合并集 vs 各自子集」判一次：
+        # A 勾了 {推花园}、B 勾了 {推花园, 投花, ...}，这不是矛盾，
+        # 只是 B 观察得更全 —— 列成「多人填写不一致」纯属噪音，
+        # 反而把真正打架的字段（比如自动阶段做成了吗）挤掉。
+        if _is_subset_family(values):
+            merged: list[str] = []
+            for token in values:
+                for item in json.loads(token):
+                    if item not in merged:
+                        merged.append(item)
+            all_submitters = {s for token in values for s in values[token]}
+            conflicts.append(
+                {
+                    "field": key,
+                    "values": [merged],
+                    "counts": [len(all_submitters)],
+                    "submitters": [s for token in values for s in values[token]],
+                    # merged=True 告诉前端：这不是矛盾，是有人看得更全，合并后展示即可。
+                    "merged": True,
+                }
+            )
+            continue
         conflicts.append(
             {
                 "field": key,
@@ -252,6 +274,28 @@ def field_conflicts(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
             }
         )
     return conflicts
+
+
+def _is_subset_family(values: dict[str, list[str]]) -> bool:
+    """判断多组数组取值是否只是「包含关系」（一个全包含其他），而非真冲突。
+
+    只有全部取值都是数组、且其中某个集合包含了其余所有集合时才算。
+    例如 [["garden"], ["garden","flower","cell"]] → True（不是冲突）；
+    [["garden"], ["flower"]] → False（真冲突，各自看到了不同的得分方式）。
+    """
+    sets: list[set[Any]] = []
+    for token in values:
+        try:
+            parsed = json.loads(token)
+        except json.JSONDecodeError:
+            return False
+        if not isinstance(parsed, list) or not parsed:
+            return False
+        sets.append(set(json.dumps(item, sort_keys=True) for item in parsed))
+    if len(sets) < 2:
+        return False
+    biggest = max(sets, key=len)
+    return all(other <= biggest for other in sets)
 
 
 def payload_of(row: sqlite3.Row) -> dict[str, Any]:

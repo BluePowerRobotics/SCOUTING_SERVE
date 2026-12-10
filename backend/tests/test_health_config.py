@@ -23,7 +23,7 @@ def test_health_reports_db_and_capabilities(client):
     assert body["status"] == "ok"
     assert body["db"] == "ok"
     assert body["schema_ver"] == 1
-    assert body["config_ver"] == "0.1.0"
+    assert body["config_ver"] == "0.1.1"
     assert body["json1"] is True
     assert body["wal"] is True
     assert body["vacuum_into"] is True
@@ -48,7 +48,7 @@ def test_forms_document_shape(client):
     assert resp.status_code == 200
     body = resp.json()
     assert set(body) == {"config_ver", "forms"}
-    assert body["config_ver"] == "0.1.0"
+    assert body["config_ver"] == "0.1.1"
     forms = body["forms"]
     assert set(forms) == {"on_field", "off_field", "direct"}
     for form_type, form in forms.items():

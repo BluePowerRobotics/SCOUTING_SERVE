@@ -521,11 +521,11 @@ def section_startup(api: Api, ck: Checklist, state: dict[str, Any], health: Resp
         "T02",
         "health 关键字段齐全（schema_ver / config_ver / season / game / env）",
         isinstance(body.get("schema_ver"), int)
-        and body.get("config_ver") == "0.1.0"
+        and body.get("config_ver") == "0.1.1"
         and bool(body.get("season"))
         and bool(body.get("game"))
         and "env" in body,
-        "schema_ver>=1 & config_ver=='0.1.0' & season/game/env 非空",
+        "schema_ver>=1 & config_ver=='0.1.1' & season/game/env 非空",
         {k: body.get(k) for k in ("schema_ver", "config_ver", "season", "game", "env")},
     )
     ck.check(
@@ -578,8 +578,8 @@ def section_config(api: Api, ck: Checklist, state: dict[str, Any]) -> None:
     ck.check(
         "T07",
         "GET /api/config/forms 返回 3 张表单 + config_ver",
-        resp.status == 200 and sorted(forms) == ["direct", "off_field", "on_field"] and body.get("config_ver") == "0.1.0",
-        "HTTP 200 forms={on_field,off_field,direct} config_ver='0.1.0'",
+        resp.status == 200 and sorted(forms) == ["direct", "off_field", "on_field"] and body.get("config_ver") == "0.1.1",
+        "HTTP 200 forms={on_field,off_field,direct} config_ver='0.1.1'",
         f"HTTP {resp.status} forms={sorted(forms)} config_ver={body.get('config_ver')!r}",
     )
 

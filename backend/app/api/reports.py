@@ -27,7 +27,7 @@ from ..db.repo import (
     team_visible_images,
 )
 from ..db.rows import attachment_dict, match_dict, team_dict
-from .deps import get_db, json_with_etag, require_team
+from .deps import get_ctx, get_db, json_with_etag, require_team
 
 router = APIRouter(prefix="/api", tags=["reports"])
 
@@ -41,8 +41,21 @@ DEFENSE_FIELD = "defense_rating"
 PATHS_FIELD = "paths"
 
 
-def _numbers(rows: Iterable[sqlite3.Row], field: str) -> list[float]:
+def _numbers(
+    rows: Iterable[sqlite3.Row],
+    field: str,
+    bounds: dict[str, tuple[float | None, float | None]] | None = None,
+) -> tuple[list[float], int]:
+    """取某字段的数值样本。
+
+    ``bounds`` 存在时，**超出 forms.json 声明范围的值不进样本**，并单独计数返回。
+    为什么不是整行剔除：``flagged=1`` 里绝大多数是「路径点数超标」这类格式标记
+    （实测 451/780），整行剔除会把正常得分一起扔掉；而越界的那个值本身确实不能参与
+    均值——一条 9999 分能把场均从 311 抬到 1387（t40 实测）。
+    """
     values: list[float] = []
+    dropped = 0
+    lo, hi = (bounds or {}).get(field, (None, None))
     for row in rows:
         payload = payload_of(row)
         if field not in payload:
@@ -51,8 +64,12 @@ def _numbers(rows: Iterable[sqlite3.Row], field: str) -> list[float]:
         if isinstance(value, bool):
             continue
         if isinstance(value, (int, float)):
-            values.append(float(value))
-    return values
+            number = float(value)
+            if (lo is not None and number < lo) or (hi is not None and number > hi):
+                dropped += 1
+                continue
+            values.append(number)
+    return values, dropped
 
 
 def _rate(rows: Iterable[sqlite3.Row], field: str) -> tuple[float | None, int]:
@@ -79,6 +96,20 @@ def _round(value: float | None, digits: int = 2) -> float | None:
     return None if value is None else round(value, digits)
 
 
+def _bounds_of(store: Any, form_type: str) -> dict[str, tuple[float | None, float | None]]:
+    """从 forms.json 取各数值字段声明的 min/max。
+
+    统计口径必须跟着字段定义走：字段上限改了，均值自动跟着收紧，不会出现
+    「表单不让填 9999，但报表把 9999 算进去」这种前后不一致。
+    """
+    bounds: dict[str, tuple[float | None, float | None]] = {}
+    for key, field_def in (store.fields(form_type) or {}).items():
+        lo, hi = field_def.get("min"), field_def.get("max")
+        if lo is not None or hi is not None:
+            bounds[key] = (lo, hi)
+    return bounds
+
+
 def _on_field_rows(conn: sqlite3.Connection, team_key: str | None = None) -> list[sqlite3.Row]:
     sql = "SELECT * FROM raw_response WHERE form_type = 'on_field' AND is_superseded = 0"
     params: list[Any] = []
@@ -89,10 +120,10 @@ def _on_field_rows(conn: sqlite3.Connection, team_key: str | None = None) -> lis
     return conn.execute(sql, params).fetchall()
 
 
-def _stats(rows: list[sqlite3.Row]) -> dict[str, Any]:
-    scores = _numbers(rows, SCORE_FIELD)
-    auto = _numbers(rows, AUTO_BALLS_FIELD)
-    defense = _numbers(rows, DEFENSE_FIELD)
+def _stats(rows: list[sqlite3.Row], bounds: dict[str, tuple[float | None, float | None]] | None = None) -> dict[str, Any]:
+    scores, dropped_scores = _numbers(rows, SCORE_FIELD, bounds)
+    auto, _ = _numbers(rows, AUTO_BALLS_FIELD, bounds)
+    defense, _ = _numbers(rows, DEFENSE_FIELD, bounds)
     large_rate, large_n = _rate(rows, CAN_SHOOT_FIELD)
     return {
         "avg_score": _round(_mean(scores)),
@@ -104,12 +135,15 @@ def _stats(rows: list[sqlite3.Row]) -> dict[str, Any]:
         "avg_defense": _round(_mean(defense)),
         "avg_defense_n": len(defense),
         "record_count": len(rows),
+        # 被排除的越界样本数：看板要能解释「为什么 n 比记录数少」
+        "excluded_score_n": dropped_scores,
     }
 
 
 # ---------------------------------------------------------------------- 总览
 @router.get("/report/overview")
 def overview(request: Request, conn: sqlite3.Connection = Depends(get_db)) -> Response:
+    bounds = _bounds_of(get_ctx(request).config, "on_field")
     teams = conn.execute("SELECT * FROM team ORDER BY team_key").fetchall()
     grouped: dict[str, list[sqlite3.Row]] = {}
     for row in _on_field_rows(conn):
@@ -117,7 +151,7 @@ def overview(request: Request, conn: sqlite3.Connection = Depends(get_db)) -> Re
 
     rows = []
     for team_row in teams:
-        stats = _stats(grouped.get(team_row["team_key"], []))
+        stats = _stats(grouped.get(team_row["team_key"], []), bounds)
         rows.append(
             {
                 "team_key": team_row["team_key"],
@@ -145,6 +179,7 @@ def team_report(
 ) -> dict[str, Any]:
     team_row = require_team(conn, team_key)
     key = team_row["team_key"]
+    bounds = _bounds_of(get_ctx(request).config, "on_field")
 
     profile_row = conn.execute(
         """
@@ -189,7 +224,7 @@ def team_report(
 
     matches: list[dict[str, Any]] = []
     for label, rows in grouped.items():
-        scores = _numbers(rows, SCORE_FIELD)
+        scores, _ = _numbers(rows, SCORE_FIELD, bounds)
         paths: list[dict[str, Any]] = []
         for row in rows:
             # 库内 shape 可能是契约对象（{"points":[...]}）或历史裸点数组，读取侧统一还原成点数组
@@ -214,7 +249,7 @@ def team_report(
     )
 
     all_rows = _on_field_rows(conn, key)
-    stats = _stats(all_rows)
+    stats = _stats(all_rows, bounds)
     superseded_count = int(
         conn.execute(
             "SELECT count(*) FROM raw_response WHERE team_key = ? AND form_type = 'on_field' AND is_superseded = 1",
@@ -243,10 +278,14 @@ def team_report(
 
 
 # ---------------------------------------------------------------------- 战术板
-def _opponent_payload(conn: sqlite3.Connection, team_key: str) -> dict[str, Any]:
+def _opponent_payload(
+    conn: sqlite3.Connection,
+    team_key: str,
+    bounds: dict[str, tuple[float | None, float | None]] | None = None,
+) -> dict[str, Any]:
     team_row = conn.execute("SELECT * FROM team WHERE team_key = ?", (team_key,)).fetchone()
     rows = _on_field_rows(conn, team_key)
-    stats = _stats(rows)
+    stats = _stats(rows, bounds)
     image_items = [attachment_dict(row) for row in team_visible_images(conn, team_key, limit=6)]
 
     paths: list[dict[str, Any]] = []
@@ -272,9 +311,20 @@ def _opponent_payload(conn: sqlite3.Connection, team_key: str) -> dict[str, Any]
                     "submitter": row["submitter"],
                 }
             )
+    raw_conflicts = field_conflicts(
+        [{"payload": payload_of(row), "submitter": row["submitter"]} for row in rows]
+    )
+    # 真矛盾优先占前 5 个名额：merged 的条目只是「有人看得更全」，不该挤掉打架的字段。
+    real = [item for item in raw_conflicts if not item.get("merged")]
+    merged = [item for item in raw_conflicts if item.get("merged")]
     conflicts = [
-        {"field": item["field"], "values": item["values"], "counts": item["counts"]}
-        for item in field_conflicts([{"payload": payload_of(row), "submitter": row["submitter"]} for row in rows])[:5]
+        {
+            "field": item["field"],
+            "values": item["values"],
+            "counts": item["counts"],
+            **({"merged": True} if item.get("merged") else {}),
+        }
+        for item in (real + merged)[:5]
     ]
     return {
         "team_key": team_key,
@@ -284,6 +334,8 @@ def _opponent_payload(conn: sqlite3.Connection, team_key: str) -> dict[str, Any]
         "capabilities": {
             "avg_score": stats["avg_score"],
             "avg_score_n": stats["avg_score_n"],
+            # 被排除的越界样本：不解释清楚的话，看板会以为「记录数 13 但 n=12」是 bug
+            "excluded_score_n": stats["excluded_score_n"],
             "can_shoot_large_rate": stats["can_shoot_large"],
             "can_shoot_large_sample_n": stats["can_shoot_large_sample_n"],
             "avg_defense": stats["avg_defense"],
@@ -303,7 +355,8 @@ def _opponent_payload(conn: sqlite3.Connection, team_key: str) -> dict[str, Any]
 
 
 @router.get("/report/tactic")
-def tactic_report(conn: sqlite3.Connection = Depends(get_db)) -> dict[str, Any]:
+def tactic_report(request: Request, conn: sqlite3.Connection = Depends(get_db)) -> dict[str, Any]:
+    bounds = _bounds_of(get_ctx(request).config, "on_field")
     mine = my_team_keys(conn)
     match_row = next_own_match(conn, mine)
     if match_row is None:
@@ -328,6 +381,6 @@ def tactic_report(conn: sqlite3.Connection = Depends(get_db)) -> dict[str, Any]:
             "allies": ally_keys,
             "relation": relation,
         },
-        "opponents": [_opponent_payload(conn, key) for key in opponent_keys],
-        "allies": [_opponent_payload(conn, key) for key in ally_keys],
+        "opponents": [_opponent_payload(conn, key, bounds) for key in opponent_keys],
+        "allies": [_opponent_payload(conn, key, bounds) for key in ally_keys],
     }

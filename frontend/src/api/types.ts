@@ -175,6 +175,11 @@ export interface TacticConflict {
   submitters?: string[];
   /** 与 values 等长的票数，说明每个取值被几个人填过（后端按 submitter 去重计数）。 */
   counts?: number[];
+  /**
+   * 多选字段的「包含关系」不算矛盾：A 勾了 {推花园}、B 勾了 {推花园,投花}，
+   * 后端已合并成一份并集，此时 merged=true，前端措辞要写成「合并观察」而非「不一致」。
+   */
+  merged?: boolean;
 }
 
 export interface TacticPath {

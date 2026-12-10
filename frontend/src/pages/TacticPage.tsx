@@ -525,7 +525,17 @@ function OpponentCard({
 }) {
   const capabilities = opponent.capabilities ?? {};
   const profileEntries = Object.entries(opponent.profile ?? {}).filter(
-    ([, value]) => value !== undefined,
+    ([key, value]) => {
+      if (value === undefined) return false;
+      // image 字段没有值时不要渲染成一个只有标签的空行：实测页面上会出现
+      // 「机器人照片（只拍机器人，不要拍到人）」孤零零一行，和底部「现场照片」重复且无信息。
+      const field = fieldMap.get(key);
+      if (field?.type === 'image') {
+        const list = Array.isArray(value) ? value : [value];
+        return list.some((item) => typeof item === 'string' && item.trim().length > 0);
+      }
+      return true;
+    },
   );
   const conflicts = Array.isArray(opponent.conflicts) ? opponent.conflicts : [];
   const rawPaths = Array.isArray(opponent.paths?.on_field) ? opponent.paths.on_field : [];
@@ -544,9 +554,25 @@ function OpponentCard({
     }
     return order.map((key) => ({ key, items: buckets.get(key)! }));
   }, [rawPaths]);
+  // 最多画 4 组路径。实测某队有 7 组，画满一屏后要往下滚很久才看得到场下档案；
+  // 赛前只来得及看「谁怎么跑」，第 5 组之后的信息价值远低于被挤下去的内容。
+  const MAX_PATH_GROUPS = 4;
+  const visiblePathGroups = pathGroups.slice(0, MAX_PATH_GROUPS);
+  const hiddenPathGroups = pathGroups.length - visiblePathGroups.length;
   const photos: TacticImageItem[] = Array.isArray(opponent.image_items) && opponent.image_items.length
     ? opponent.image_items
     : (Array.isArray(opponent.images) ? opponent.images : []).map((relPath) => ({ rel_path: relPath }));
+  // 「现场照片」里去掉已经在「场下档案」出现过的图：后端 team_visible_images 会把
+  // off_field 档案图和 on_field 现场图一起返回，不减去就会同一张照片显示两遍（t40 实测）。
+  const profilePhotoPaths = new Set(
+    Object.entries(opponent.profile ?? {})
+      .filter(([key]) => fieldMap.get(key)?.type === 'image')
+      .flatMap(([, value]) => (Array.isArray(value) ? value : [value]))
+      .filter((item): item is string => typeof item === 'string' && item.trim().length > 0),
+  );
+  const fieldPhotos = photos.filter(
+    (photo) => !photo.rel_path || !profilePhotoPaths.has(photo.rel_path),
+  );
 
   const teamName = opponent.team_name?.trim() || '';
 
@@ -659,18 +685,21 @@ function OpponentCard({
         <div className="tactic-conflict" role="alert">
           {conflicts.map((conflict, index) => (
             <p key={`${conflict.field}-${index}`}>
-              多人填写不一致：{fieldLabel(fieldMap, conflict.field)} ={' '}
+              {/* merged 的条目不是矛盾，只是有人观察得更全，措辞必须区分开，
+                  否则会被当成「队员说法打架」而去浪费赛前时间核对。 */}
+              {conflict.merged ? '多人合并观察' : '多人填写不一致'}：
+              {fieldLabel(fieldMap, conflict.field)} ={' '}
               {formatConflictValues(conflict, fieldMap)}
             </p>
           ))}
         </div>
       ) : null}
 
-      {photos.length ? (
+      {fieldPhotos.length ? (
         <section className="tactic-block" aria-labelledby={`photos-${opponent.team_key}`}>
           <h4 id={`photos-${opponent.team_key}`}>现场照片</h4>
           <div className="tactic-photos">
-            {photos.slice(0, 6).map((photo, index) => {
+            {fieldPhotos.slice(0, 6).map((photo, index) => {
               const thumb = assetUrl(photo.thumb_rel_path || photo.rel_path);
               const full = assetUrl(photo.rel_path || photo.thumb_rel_path);
               if (!thumb || !full) return null;
@@ -695,13 +724,16 @@ function OpponentCard({
         <h4 id={`paths-${opponent.team_key}`}>典型路径</h4>
         {rawPaths.length ? (
           <div className="tactic-paths">
-            {pathGroups.map((group, groupIndex) => (
+            {visiblePathGroups.map((group, groupIndex) => (
               <PathSketch
                 key={group.key}
                 group={group.items}
                 groupIndex={groupIndex}
               />
             ))}
+            {hiddenPathGroups > 0 ? (
+              <p className="tactic-muted">另有 {hiddenPathGroups} 组路径未显示（空间有限，优先看前 4 组）。</p>
+            ) : null}
           </div>
         ) : (
           <p className="tactic-muted">还没有路径记录。</p>
@@ -726,11 +758,17 @@ function formatConflictValues(
   }));
   // 票多的排前面：赛场上只有几秒钟，第一个值就该是多数人的判断。
   rows.sort((a, b) => (b.votes ?? 0) - (a.votes ?? 0));
+  // 最多显示 4 种说法，剩下的折成「另有 N 种」。实测某队一个字段有 15 种不同说法，
+  // 全列出来在看台上根本读不完，反而把真正占多数的前两个值埋掉了。
+  const MAX_ROWS = 4;
+  const shown = rows.slice(0, MAX_ROWS);
+  const hidden = rows.length - shown.length;
   // 分隔符用「、」而不是「/」：选项 label 自己可能含斜杠（如「没动 / 停在原地」），
   // 用斜杠分隔会让人分不清哪个斜杠是分隔符。
-  return rows
+  const text = shown
     .map((row) => (row.votes === null ? row.text : `${row.text}（${row.votes} 人）`))
     .join('、');
+  return hidden > 0 ? `${text}，另有 ${hidden} 种说法` : text;
 }
 
 /* ------------------------------------------------------------------ */

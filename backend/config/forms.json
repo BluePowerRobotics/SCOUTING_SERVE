@@ -14,7 +14,7 @@
     "题目顺序按比赛时间轴排（自动阶段 → 手动阶段 → 结束阶段 → 整体印象 → 绘图 → 总结，见 D-003），而非按字段重要度或字母序。",
     "本文件已按 BIOBUZZ 官方手册（docs/_biobuzz_manual.txt，V1 173 页）校对：得分物为 POLLEN 小球（7.1cm 黄）/ NECTAR 大球（9.1cm 红），场地 40 球 16 花蜜，2 个 HIVE 各 2 个 CELL（一场最多 4 次 TIP），4 个 FLOWER，没有攀爬与 endgame。endgame 已删除，改为 teleop_park 布尔。"
   ],
-  "config_ver": "0.1.0",
+  "config_ver": "0.1.1",
   "forms": {
     "on_field": {
       "form_type": "on_field",
@@ -403,8 +403,8 @@
           "type": "number",
           "label": "机器人重量（kg）",
           "required": false,
-          "min": 0,
-          "max": 100
+          "min": 5,
+          "max": 40
         },
         {
           "key": "drivetrain",

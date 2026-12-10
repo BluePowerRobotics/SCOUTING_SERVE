@@ -70,3 +70,7 @@ scripts/_*.txt
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# ---- 本地取证与浏览器临时目录（截图/headless profile，绝不入库）----
+.tmp-shots/
+

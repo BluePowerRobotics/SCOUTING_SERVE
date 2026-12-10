@@ -142,7 +142,10 @@ def test_on_field_contract_paths_reach_team_and_tactic_reports(api, client):
     assert [entry["points"] for entry in match["paths"]] == [ON_FIELD_POINTS]
 
     tactic = client.get("/api/report/tactic").json()
-    opponent = next(item for item in tactic["opponents"] if item["team_key"] == "20001")
+    # 20001 在 _seed_match 里排在红 2，与我方 19725 同色 → 按 FTC 2v2 属同盟，
+    # 因此它出现在 allies 而非 opponents。这里只关心「路径能不能到达简报」，两个分区都查。
+    cards = tactic["opponents"] + tactic.get("allies", [])
+    opponent = next(item for item in cards if item["team_key"] == "20001")
     assert [entry["points"] for entry in opponent["paths"]["on_field"]] == [ON_FIELD_POINTS]
 
 

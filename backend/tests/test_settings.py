@@ -173,13 +173,17 @@ def test_patch_changes_upcoming_opponents(api, client):
 
     first = client.get("/api/matches", params={"upcoming": 1}).json()["upcoming"]
     assert first["match_label"] == "Q-1"
-    assert [item["team_key"] for item in first["opponents"]] == ["20001", "20002"]
+    # FTC 2v2：19725 与 20001 同在红方 → 20001 是同盟，只有蓝方的 20002 是对手（D-027 修正）
+    assert [item["team_key"] for item in first["opponents"]] == ["20002"]
+    assert [item["team_key"] for item in first["allies"]] == ["20001"]
 
     # 换我方队号（借机器/换赛季）：同一场里「对手」定义随之变化
     assert client.patch("/api/config/settings", json={"my_team_keys": ["20002"]}).status_code == 200
     second = client.get("/api/matches", params={"upcoming": 1}).json()["upcoming"]
     assert second["match_label"] == "Q-1"
+    # 我方改到蓝方后，红方两队都成了对手，同盟位为空
     assert [item["team_key"] for item in second["opponents"]] == ["19725", "20001"]
+    assert second["allies"] == []
 
     # 改成不在赛程里的队号 → 明确提示「没有找到」，而不是瞎猜一场
     assert client.patch("/api/config/settings", json={"my_team_keys": ["19999"]}).status_code == 200

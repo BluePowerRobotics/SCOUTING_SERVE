@@ -2129,6 +2129,31 @@ select.text-input {
   font-weight: 800;
 }
 
+/* 场上位置徽标：我方/同盟/对手三色，跟着 relation 走 */
+.tactic-slot-badge {
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.tactic-slot-badge-self {
+  background: #ffd54f;
+  color: #3a2a00;
+}
+
+.tactic-slot-badge-ally {
+  background: var(--ok);
+  color: #fff;
+}
+
+.tactic-slot-badge-opponent {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
+
 .tactic-slot-empty {
   padding: 6px 0;
   color: #c9dcff;
@@ -2254,6 +2279,21 @@ select.text-input {
   font-size: 13px;
 }
 
+/* 样本太少（n<2）的数字不可信，用暖色边框 + 淡化数字提醒看台队员别当真 */
+.tactic-stat.is-thin {
+  border-color: var(--warn);
+  background: #fffaf0;
+}
+
+.tactic-stat.is-thin dd {
+  color: var(--warn-ink, #8a5a00);
+}
+
+.tactic-stat.is-thin small {
+  color: var(--warn-ink, #8a5a00);
+  font-weight: 700;
+}
+
 .tactic-block {
   display: flex;
   flex-direction: column;
@@ -2343,6 +2383,18 @@ select.text-input {
   object-fit: cover;
 }
 
+/* 场下档案里的照片：一行内横向排列的小缩略图 */
+.tactic-profile-photos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tactic-photo-small {
+  width: 84px;
+  flex: 0 0 auto;
+}
+
 .tactic-paths {
   display: flex;
   flex-direction: column;
@@ -2379,6 +2431,9 @@ select.text-input {
 }
 
 .tactic-path figcaption {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   color: var(--muted);
   font-size: 16px;
   line-height: 1.4;
@@ -2387,6 +2442,20 @@ select.text-input {
 
 .tactic-path figcaption strong {
   color: var(--blue-900);
+}
+
+/* 路径序号色块，颜色与图上那条线一致，方便把说明和图对上 */
+.tactic-path-index {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 800;
 }
 
 .tactic-muted {

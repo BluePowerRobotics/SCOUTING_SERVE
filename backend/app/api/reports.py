@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from statistics import fmean
 from typing import Any, Iterable
@@ -22,7 +23,6 @@ from ..db.repo import (
     match_relation,
     my_team_keys,
     next_own_match,
-    opponents_of,
     payload_of,
     team_visible_images,
 )
@@ -250,6 +250,9 @@ def _opponent_payload(conn: sqlite3.Connection, team_key: str) -> dict[str, Any]
     image_items = [attachment_dict(row) for row in team_visible_images(conn, team_key, limit=6)]
 
     paths: list[dict[str, Any]] = []
+    # 同一条答卷里可能塞了多条路径（paths 是数组），按 (match_label, submitter, 点集指纹)
+    # 去重：赛场上多人各画一条是正常的，但同一人同一场重复导入会原样出现两次。
+    seen_paths: set[tuple[str, str, str]] = set()
     for row in rows:
         if len(paths) >= 10:
             break
@@ -257,6 +260,11 @@ def _opponent_payload(conn: sqlite3.Connection, team_key: str) -> dict[str, Any]
         for points in extract_path_list(payload_of(row).get(PATHS_FIELD)):
             if len(paths) >= 10:
                 break
+            fingerprint = json.dumps(points, sort_keys=True, ensure_ascii=False)
+            dedup_key = (str(row["match_label"] or ""), str(row["submitter"] or ""), fingerprint)
+            if dedup_key in seen_paths:
+                continue
+            seen_paths.add(dedup_key)
             paths.append(
                 {
                     "match_label": row["match_label"],

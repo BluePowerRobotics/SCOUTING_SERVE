@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, File, Query, UploadFile
 from ..core.csvio import parse_matches_csv
 from ..core.errors import ApiError
 from ..db.connection import transaction
-from ..db.repo import my_team_keys, next_own_match, opponents_of
+from ..db.repo import match_relation, my_team_keys, next_own_match
 from ..db.rows import match_dict
 from .deps import get_db, page_bounds
 
@@ -63,15 +63,28 @@ def list_matches(
                 else "app_config.my_team_keys 为空，无法判断哪场是我方比赛"
             )
         else:
+            # FTC 是 2v2：同色（红红/蓝蓝）是同盟，异色才是对手（D-027 修正）。
+            # 这里与 /api/report/tactic 用同一套 match_relation，避免两处口径打架。
+            relation = match_relation(match_row, mine)
             opponents = []
-            for key in opponents_of(match_row, mine):
+            allies = []
+            for key, rel in relation.items():
+                if rel == "self":
+                    continue
                 team_row = conn.execute(
                     "SELECT team_key, team_name FROM team WHERE team_key = ?", (key,)
                 ).fetchone()
-                opponents.append(
-                    {"team_key": key, "team_name": team_row["team_name"] if team_row else None}
-                )
-            payload["upcoming"] = {**match_dict(match_row), "opponents": opponents}
+                item = {"team_key": key, "team_name": team_row["team_name"] if team_row else None}
+                if rel == "ally":
+                    allies.append(item)
+                else:
+                    opponents.append(item)
+            payload["upcoming"] = {
+                **match_dict(match_row),
+                "opponents": opponents,
+                "allies": allies,
+                "relation": relation,
+            }
     return payload
 
 

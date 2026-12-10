@@ -39,8 +39,16 @@ function formatCount(value: number | null | undefined): string {
   return String(value);
 }
 
+/** 样本数低于这个值时数字不可信，卡片上要显式提醒（D-097：均值分母就是样本数）。 */
+const THIN_SAMPLE = 2;
+
 function formatSample(value: number | null | undefined): string {
   return `n=${formatCount(value)}`;
+}
+
+/** 样本太少时返回 true，用于给数字加「仅供参考」样式。 */
+function isThinSample(value: number | null | undefined): boolean {
+  return value === null || value === undefined || !Number.isFinite(value) || value < THIN_SAMPLE;
 }
 
 function formatScheduled(value: string | null | undefined): string {
@@ -131,13 +139,22 @@ function formatProfileValue(
   return String(value);
 }
 
-function formatConflictValue(value: unknown): string {
+function formatConflictValue(
+  value: unknown,
+  field: FieldDef | undefined,
+): string {
   if (value === null || value === undefined) return '—';
   if (typeof value === 'boolean') return value ? '是' : '否';
   if (typeof value === 'number') return Number.isFinite(value) ? formatNumber(value) : '—';
-  if (typeof value === 'string') return value.trim() || '—';
+  if (typeof value === 'string') {
+    if (!value.trim()) return '—';
+    // 选项类字段存的是英文 key（partial / not_moved），必须翻成中文 label 才看得懂
+    return optionLabel(field, value);
+  }
   if (Array.isArray(value)) {
-    return value.length ? value.map((item) => formatConflictValue(item)).join(' / ') : '—';
+    return value.length
+      ? value.map((item) => formatConflictValue(item, field)).join(' / ')
+      : '—';
   }
   if (typeof value === 'object') {
     try {
@@ -276,7 +293,7 @@ export function TacticPage() {
       {data ? (
         match ? (
           <>
-            <MatchSummary match={match} opponents={opponents} />
+            <MatchSummary match={match} opponents={opponents} allies={allies} />
 
             {opponents.length ? (
               <section className="tactic-opponents" aria-labelledby="tactic-opponents-title">
@@ -380,18 +397,26 @@ export function TacticPage() {
 function MatchSummary({
   match,
   opponents,
+  allies,
 }: {
   match: TacticNextMatch;
   opponents: TacticOpponent[];
+  allies: TacticOpponent[];
 }) {
   const teamNames = useMemo(() => {
     const map = new Map<string, string>();
-    for (const opponent of opponents) {
-      if (opponent.team_key && opponent.team_name) map.set(opponent.team_key, opponent.team_name);
+    for (const team of [...opponents, ...allies]) {
+      if (team.team_key && team.team_name) map.set(team.team_key, team.team_name);
     }
     return map;
-  }, [opponents]);
+  }, [opponents, allies]);
 
+  const relationMap = useMemo(
+    () => (match.relation ?? {}) as Record<string, TacticRelation>,
+    [match.relation],
+  );
+
+  /** 我方队号：优先信后端 relation；后端没给时退回「不在对手名单里」。 */
   const opponentKeys = useMemo(() => {
     const declared = Array.isArray(match.opponents) ? match.opponents : [];
     return new Set(declared.length ? declared : opponents.map((opponent) => opponent.team_key));
@@ -404,11 +429,21 @@ function MatchSummary({
     { side: '蓝方', label: '蓝 2', key: match.blue_2 },
   ].filter((slot) => Boolean(slot.key));
 
+  const slotRelation = useCallback(
+    (key: string | null | undefined): TacticRelation | null => {
+      if (!key) return null;
+      const declared = relationMap[key];
+      if (declared) return declared;
+      return opponentKeys.has(key) ? 'opponent' : 'self';
+    },
+    [relationMap, opponentKeys],
+  );
+
   const ownKeys = Array.from(
     new Set(
       slots
         .map((slot) => slot.key)
-        .filter((key): key is string => typeof key === 'string' && key.length > 0 && !opponentKeys.has(key)),
+        .filter((key): key is string => typeof key === 'string' && slotRelation(key) === 'self'),
     ),
   );
   const time = formatScheduled(match.scheduled_at);
@@ -433,13 +468,15 @@ function MatchSummary({
                 sideSlots.map((slot) => {
                   const key = slot.key as string;
                   const name = teamNames.get(key);
-                  const isOwn = ownKeys.includes(key);
+                  const rel = slotRelation(key) ?? 'opponent';
+                  const badge =
+                    rel === 'self' ? '我方' : rel === 'ally' ? '同盟' : '对手';
                   return (
-                    <div className={`tactic-slot${isOwn ? ' is-own' : ''}`} key={slot.label}>
+                    <div className={`tactic-slot${rel === 'self' ? ' is-own' : ''}`} key={slot.label}>
                       <span className="tactic-slot-label">{slot.label}</span>
                       <span className="tactic-slot-name">{name || key}</span>
                       {name ? <span className="tactic-slot-key">{key}</span> : null}
-                      {isOwn ? <span className="tactic-own-badge">我方</span> : null}
+                      <span className={`tactic-slot-badge tactic-slot-badge-${rel}`}>{badge}</span>
                     </div>
                   );
                 })
@@ -501,15 +538,23 @@ function OpponentCard({
       </header>
 
       <dl className="tactic-stats">
-        <div className="tactic-stat">
+        <div className={`tactic-stat${isThinSample(capabilities.avg_score_n) ? ' is-thin' : ''}`}>
           <dt>场均得分</dt>
           <dd>{formatNumber(capabilities.avg_score)}</dd>
-          <small>{formatSample(capabilities.avg_score_n)}</small>
+          <small>
+            {formatSample(capabilities.avg_score_n)}
+            {isThinSample(capabilities.avg_score_n) ? ' · 样本少' : ''}
+          </small>
         </div>
-        <div className="tactic-stat">
+        <div
+          className={`tactic-stat${isThinSample(capabilities.can_shoot_large_sample_n) ? ' is-thin' : ''}`}
+        >
           <dt>大球命中率</dt>
           <dd>{formatPercent(capabilities.can_shoot_large_rate)}</dd>
-          <small>{formatSample(capabilities.can_shoot_large_sample_n)}</small>
+          <small>
+            {formatSample(capabilities.can_shoot_large_sample_n)}
+            {isThinSample(capabilities.can_shoot_large_sample_n) ? ' · 样本少' : ''}
+          </small>
         </div>
         <div className="tactic-stat">
           <dt>防守评分</dt>
@@ -527,12 +572,49 @@ function OpponentCard({
         <h4 id={`profile-${opponent.team_key}`}>场下档案</h4>
         {profileEntries.length ? (
           <dl className="tactic-profile">
-            {profileEntries.map(([key, value]) => (
-              <div className="tactic-profile-row" key={key}>
-                <dt>{fieldLabel(fieldMap, key)}</dt>
-                <dd>{formatProfileValue(key, value, fieldMap)}</dd>
-              </div>
-            ))}
+            {profileEntries.map(([key, value]) => {
+              // image 字段（pit_photos）存的是 uploads 相对路径，直接打出来是裸路径，
+              // 必须渲染成可点的缩略图；其余字段照常走文本格式化。
+              const field = fieldMap.get(key);
+              if (field?.type === 'image') {
+                const list = (Array.isArray(value) ? value : [value])
+                  .filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
+                return (
+                  <div className="tactic-profile-row" key={key}>
+                    <dt>{fieldLabel(fieldMap, key)}</dt>
+                    <dd>
+                      {list.length ? (
+                        <span className="tactic-profile-photos">
+                          {list.map((relPath, index) => {
+                            const src = assetUrl(relPath);
+                            if (!src) return null;
+                            const alt = `${teamName || opponent.team_key} 场下照片 ${index + 1}`;
+                            return (
+                              <button
+                                type="button"
+                                className="tactic-photo tactic-photo-small"
+                                key={`${src}-${index}`}
+                                onClick={() => onPreview(src, alt)}
+                              >
+                                <img src={src} alt={alt} loading="lazy" />
+                              </button>
+                            );
+                          })}
+                        </span>
+                      ) : (
+                        '—'
+                      )}
+                    </dd>
+                  </div>
+                );
+              }
+              return (
+                <div className="tactic-profile-row" key={key}>
+                  <dt>{fieldLabel(fieldMap, key)}</dt>
+                  <dd>{formatProfileValue(key, value, fieldMap)}</dd>
+                </div>
+              );
+            })}
           </dl>
         ) : (
           <p className="tactic-muted">还没有场下档案（off_field）记录。</p>
@@ -544,7 +626,7 @@ function OpponentCard({
           {conflicts.map((conflict, index) => (
             <p key={`${conflict.field}-${index}`}>
               多人填写不一致：{fieldLabel(fieldMap, conflict.field)} ={' '}
-              {formatConflictValues(conflict)}
+              {formatConflictValues(conflict, fieldMap)}
             </p>
           ))}
         </div>
@@ -591,9 +673,15 @@ function OpponentCard({
   );
 }
 
-function formatConflictValues(conflict: TacticConflict): string {
+function formatConflictValues(
+  conflict: TacticConflict,
+  fieldMap: Map<string, FieldDef>,
+): string {
   const values = Array.isArray(conflict.values) ? conflict.values : [];
-  return values.length ? values.map((value) => formatConflictValue(value)).join(' / ') : '—';
+  const field = fieldMap.get(conflict.field);
+  return values.length
+    ? values.map((value) => formatConflictValue(value, field)).join(' / ')
+    : '—';
 }
 
 /* ------------------------------------------------------------------ */
@@ -605,6 +693,9 @@ function PathSketch({ path, index }: { path: TacticPath; index: number }) {
   const color = PATH_COLORS[index % PATH_COLORS.length];
   const polyline = points.map(([x, y]) => `${x * 100},${y * 100}`).join(' ');
   const matchLabel = path.match_label?.trim() || '未标场次';
+  // 同一人同一场可能画了多条路径（paths 是数组），光看「Q-102 · 由 队员08 记录」会以为重复，
+  // 用序号 + 色块把每条路径区分开，序号与路径线的颜色一一对应。
+  const sequence = index + 1;
 
   return (
     <figure className="tactic-path">
@@ -613,7 +704,7 @@ function PathSketch({ path, index }: { path: TacticPath; index: number }) {
           viewBox="0 0 100 100"
           preserveAspectRatio="none"
           role="img"
-          aria-label={`${matchLabel} 的典型路径`}
+          aria-label={`${matchLabel} 的第 ${sequence} 条典型路径`}
         >
           <image
             href={FIELD_IMAGE_URL}
@@ -660,6 +751,9 @@ function PathSketch({ path, index }: { path: TacticPath; index: number }) {
         </svg>
       </div>
       <figcaption>
+        <span className="tactic-path-index" style={{ background: color }} aria-hidden="true">
+          {sequence}
+        </span>
         <strong>{matchLabel}</strong>
         {path.submitter ? <span> · 由 {path.submitter} 记录</span> : null}
       </figcaption>

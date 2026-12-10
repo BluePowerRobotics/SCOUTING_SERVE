@@ -81,6 +81,10 @@ EXPECTED_TYPES = {
 # --------------------------------------------------------------------------- 固定数据
 MY_TEAM = "19725"                      # 我方队号：唯一来源是 schema.py:144-146 的建库默认值
 OPPONENT_TEAMS = ("21001", "21002", "21003")
+# Q-77 排阵：红1=19725(我方) 红2=21001 蓝1=21002 蓝2=21003。
+# FTC 2v2 同色为同盟 → 真对手只有蓝方两队，21001 是同盟（D-027 修正）。
+EXPECTED_OPPONENTS = ("21002", "21003")
+EXPECTED_ALLIES = ("21001",)
 
 DIRECT_SCALARS: dict[str, Any] = {
     "t_single_choice": "opt_a",
@@ -699,13 +703,15 @@ def section_teams(api: Api, ck: Checklist, state: dict[str, Any], tmp_db: Path) 
     opponents = [str(item.get("team_key")) for item in upcoming.get("opponents") or []]
     ck.check(
         "T60",
-        "GET /api/matches?upcoming=1 → 下一场是 Q-77，对手恰好 = 另外三个队号（反推 my_team_keys=[\"19725\"]）",
+        "GET /api/matches?upcoming=1 → 下一场是 Q-77，对手 = 蓝方两队（21002/21003），"
+        "红 2 的 21001 与我方同色属同盟（反推 my_team_keys=[\"19725\"]）",
         resp6.status == 200
         and upcoming.get("match_label") == "Q-77"
-        and opponents == list(OPPONENT_TEAMS),
-        {"match_label": "Q-77", "opponents": list(OPPONENT_TEAMS)},
+        and opponents == list(EXPECTED_OPPONENTS),
+        {"match_label": "Q-77", "opponents": list(EXPECTED_OPPONENTS)},
         {"status": resp6.status, "match_label": upcoming.get("match_label"), "opponents": opponents,
          "upcoming_note": (body6 or {}).get("upcoming_note")},
+        note="FTC 是 2v2：同色（红红/蓝蓝）是同盟，只有异色才是对手（D-027 修正）",
     )
 
     raw_keys = db_scalar(tmp_db, "SELECT my_team_keys FROM app_config WHERE id = 1")
@@ -724,13 +730,22 @@ def section_teams(api: Api, ck: Checklist, state: dict[str, Any], tmp_db: Path) 
     tactic = body7 or {}
     tactic_next = tactic.get("next_match") or {}
     tactic_opp = [str(item.get("team_key")) for item in tactic.get("opponents") or []]
+    tactic_ally = [str(item.get("team_key")) for item in tactic.get("allies") or []]
+    tactic_rel = (tactic_next.get("relation") or {})
     ck.check(
         "T62",
-        "GET /api/report/tactic（战术板）→ 下一场 Q-77 + 三个对手情报（同样由 my_team_keys 驱动）",
-        resp7.status == 200 and tactic_next.get("match_label") == "Q-77" and tactic_opp == list(OPPONENT_TEAMS),
-        {"match_label": "Q-77", "opponents": list(OPPONENT_TEAMS)},
+        "GET /api/report/tactic（战术板）→ 下一场 Q-77 + 蓝方两对手 + 红方一同盟，relation 逐队正确",
+        resp7.status == 200
+        and tactic_next.get("match_label") == "Q-77"
+        and tactic_opp == list(EXPECTED_OPPONENTS)
+        and tactic_ally == ["21001"]
+        and tactic_rel.get("19725") == "self"
+        and tactic_rel.get("21001") == "ally"
+        and all(tactic_rel.get(key) == "opponent" for key in EXPECTED_OPPONENTS),
+        {"match_label": "Q-77", "opponents": list(EXPECTED_OPPONENTS), "allies": ["21001"],
+         "relation": {"19725": "self", "21001": "ally", "21002": "opponent", "21003": "opponent"}},
         {"status": resp7.status, "match_label": tactic_next.get("match_label"), "opponents": tactic_opp,
-         "note": tactic.get("note")},
+         "allies": tactic_ally, "relation": tactic_rel, "note": tactic.get("note")},
         note="注意：契约/口头常说的 /api/report/next-match 实际路径叫 /api/report/tactic",
     )
 

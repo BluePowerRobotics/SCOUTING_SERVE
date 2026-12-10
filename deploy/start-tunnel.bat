@@ -8,15 +8,22 @@ echo  SCOUTING_SERVE  -  临时公网隧道（Cloudflare Quick Tunnel）
 echo ============================================================
 echo.
 
-set "CF=%~dp0cloudflared\cloudflared.exe"
 set "LOG=%~dp0tunnel.log"
 set "URLFILE=%~dp0tunnel-url.txt"
 
-if not exist "%CF%" (
-  echo [错误] 没找到 cloudflared.exe
+rem ---- 找 cloudflared：便携 exe 优先，其次 PATH（MSI 安装），最后两个默认安装目录 ----
+set "CF="
+if exist "%~dp0cloudflared\cloudflared.exe" set "CF=%~dp0cloudflared\cloudflared.exe"
+if not defined CF for /f "delims=" %%i in ('where cloudflared 2^>nul') do if not defined CF set "CF=%%i"
+if not defined CF for %%p in ("C:\Program Files\cloudflared\cloudflared.exe" "C:\Program Files (x86)\cloudflared\cloudflared.exe") do if not defined CF if exist "%%~p" set "CF=%%~p"
+
+if not defined CF (
+  echo [错误] 没找到 cloudflared（三种位置都没有）
   echo.
-  echo 请先把它放到这个位置：
-  echo     %~dp0cloudflared\cloudflared.exe
+  echo 任选一种装好再双击本文件：
+  echo   1. 免安装 exe，放到：
+  echo        %~dp0cloudflared\cloudflared.exe
+  echo   2. MSI 安装包（装完在 PATH 里就能被找到）
   echo.
   echo 下载地址和国内镜像做法见：
   echo     deploy\公网接入配置指南.md  第 1.1 节
@@ -24,6 +31,7 @@ if not exist "%CF%" (
   pause
   exit /b 1
 )
+echo 使用 cloudflared： %CF%
 
 echo [1/3] 检查本地后端是否在跑（127.0.0.1:8000）...
 curl -s -o nul -w "%%{http_code}" http://127.0.0.1:8000/api/health > "%TEMP%\cf_health.txt" 2>nul

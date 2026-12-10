@@ -17,6 +17,7 @@ from typing import Any, Iterable
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 
+from ..core.errors import ApiError
 from ..core.validation import extract_path_list, extract_points
 from ..db.repo import (
     field_conflicts,
@@ -444,10 +445,23 @@ def _opponent_payload(
 
 
 @router.get("/report/tactic")
-def tactic_report(request: Request, conn: sqlite3.Connection = Depends(get_db)) -> dict[str, Any]:
+def tactic_report(
+    request: Request,
+    match_label: str | None = None,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict[str, Any]:
     bounds = _bounds_of(get_ctx(request).config, "on_field")
     mine = my_team_keys(conn)
-    match_row = next_own_match(conn, mine)
+    if match_label:
+        # 赛程表点某场看简报：按场次名精确取场，不依赖「时间上的下一场」。
+        match_row = conn.execute(
+            "SELECT * FROM event_match WHERE match_label = ? ORDER BY match_no, id LIMIT 1",
+            (match_label,),
+        ).fetchone()
+        if match_row is None:
+            raise ApiError(404, "NOT_FOUND", f"没有找到场次 {match_label}", "match_label")
+    else:
+        match_row = next_own_match(conn, mine)
     if match_row is None:
         return {
             "next_match": None,

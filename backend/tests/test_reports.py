@@ -160,3 +160,23 @@ def test_tactic_without_schedule(api, client):
     assert "下一场" in body["note"] or "待打" in body["note"]
 
 
+def test_tactic_by_match_label(api, client):
+    """赛程表点某场看简报：?match_label= 精确取场，不再只认时间上的下一场。"""
+    _seed(api)
+    api.import_teams([("20003", "对手丙")])
+    api.import_matches(
+        [
+            ("Q-1", "1", "2099-12-10 09:00", "19725", "", "20001", ""),
+            ("Q-2", "2", "2099-12-10 09:10", "20002", "", "20003", ""),
+        ]
+    )
+    body = client.get("/api/report/tactic?match_label=Q-2").json()
+    assert body["next_match"]["match_label"] == "Q-2"
+    assert {item["team_key"] for item in body["opponents"]} == {"20002", "20003"}
+
+    missing = client.get("/api/report/tactic?match_label=Q-404")
+    assert missing.status_code == 404
+    assert missing.json()["error"]["code"] == "NOT_FOUND"
+    assert "Q-404" in missing.json()["error"]["message"]
+
+

@@ -188,6 +188,13 @@ export function HomePage() {
               <small>下一场打谁 · 对手能力与路径</small>
             </span>
           </Link>
+          <Link className="home-link" to="/schedule" data-testid="nav-schedule">
+            <span aria-hidden="true">📅</span>
+            <span>
+              <strong>赛程表</strong>
+              <small>全部场次 · 时间 · 我方比赛高亮</small>
+            </span>
+          </Link>
           <Link className="home-link" to="/report">
             <span aria-hidden="true">📊</span>
             <span>

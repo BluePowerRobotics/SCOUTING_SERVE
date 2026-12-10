@@ -1,4 +1,5 @@
 import type {
+  AppSettings,
   BackupResult,
   FormsResponse,
   HealthResponse,
@@ -9,6 +10,7 @@ import type {
   PatchResponse,
   ReloadConfigResult,
   ReportOverview,
+  ScheduleResponse,
   ResponsesList,
   ResponsesQuery,
   SubmitPayload,
@@ -341,6 +343,16 @@ export async function getScheduleMatches(limit = 500): Promise<ScheduleMatchItem
     .filter((item): item is ScheduleMatchItem => item !== null);
 }
 
+/** 赛程表：全部场次 + 服务端按「本场结束 = 下一场开始前 10 秒」算出的我方下一场。 */
+export function getSchedule(limit = 500): Promise<ScheduleResponse> {
+  return request<ScheduleResponse>(`/matches?limit=${limit}&upcoming=1`, { timeoutMs: 10000 });
+}
+
+/** 我方队号等设置（GET /api/config/settings），决定赛程表里哪场高亮「我方」。 */
+export function getSettings(): Promise<AppSettings> {
+  return request<AppSettings>('/config/settings', { timeoutMs: 8000 });
+}
+
 /* ------------------------------------------------------------------ */
 /* 提交 / 图片                                                          */
 /* ------------------------------------------------------------------ */
@@ -389,9 +401,11 @@ export function getReportOverview(signal?: AbortSignal): Promise<ReportOverview>
   return request<ReportOverview>('/report/overview', { signal, timeoutMs: 15000 });
 }
 
-/** 下一场对手情报（契约 §6 战术板）；没有我方下一场时 next_match 为 null。 */
-export function getTacticReport(signal?: AbortSignal): Promise<TacticReport> {
-  return request<TacticReport>('/report/tactic', { signal, timeoutMs: 15000 });
+/** 下一场对手情报（契约 §6 战术板）；没有我方下一场时 next_match 为 null。
+ * 传 match_label 时按指定场次出简报（赛程表点某场用），不再只认「时间上下一场」。 */
+export function getTacticReport(matchLabel?: string | null, signal?: AbortSignal): Promise<TacticReport> {
+  const suffix = matchLabel ? `?match_label=${encodeURIComponent(matchLabel)}` : '';
+  return request<TacticReport>(`/report/tactic${suffix}`, { signal, timeoutMs: 15000 });
 }
 
 /** CSV 直接由浏览器下载，不经过 fetch（避免大响应进内存） */

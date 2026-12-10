@@ -7,6 +7,7 @@ import { HomePage } from './pages/HomePage';
 import { MemoPage } from './pages/MemoPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { ReportPage } from './pages/ReportPage';
+import { SchedulePage } from './pages/SchedulePage';
 import { TacticPage } from './pages/TacticPage';
 import { TeamsPage } from './pages/TeamsPage';
 import { MemberProvider } from './state/member';
@@ -26,6 +27,7 @@ export function App() {
             <Route path="/form/off-field" element={<FormPage formType="off_field" />} />
             <Route path="/form/direct" element={<FormPage formType="direct" />} />
             <Route path="/report" element={<ReportPage />} />
+            <Route path="/schedule" element={<SchedulePage />} />
             <Route path="/tactic" element={<TacticPage />} />
             <Route path="/teams" element={<TeamsPage />} />
             <Route path="/memo" element={<MemoPage />} />

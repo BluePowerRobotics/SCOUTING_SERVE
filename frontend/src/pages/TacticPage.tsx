@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { getForms, getTacticReport } from '../api/client';
 import type {
   FieldDef,
@@ -188,6 +188,8 @@ function formatConflictValue(
 /* ------------------------------------------------------------------ */
 
 export function TacticPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const pinnedMatch = (searchParams.get('match') ?? '').trim();
   const [data, setData] = useState<TacticReport | null>(null);
   const [forms, setForms] = useState<FormsResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -203,7 +205,7 @@ export function TacticPage() {
     setLoading(true);
     setError(null);
 
-    Promise.allSettled([getTacticReport(), getForms()]).then(([tacticResult, formsResult]) => {
+    Promise.allSettled([getTacticReport(pinnedMatch || null), getForms()]).then(([tacticResult, formsResult]) => {
       if (!alive) return;
       if (tacticResult.status === 'fulfilled') {
         setData(tacticResult.value);
@@ -225,7 +227,7 @@ export function TacticPage() {
     return () => {
       alive = false;
     };
-  }, [nonce]);
+  }, [nonce, pinnedMatch]);
 
   // 比赛日数据随时在变：页面可见时每 30 秒自动拉一次，另有右上角手动刷新。
   useEffect(() => {
@@ -290,12 +292,29 @@ export function TacticPage() {
   return (
     <PageShell
       title="战术简报"
-      subtitle={`下一场对手情报 · 比赛日实时${updatedAt ? ` · 更新于 ${formatUpdatedAt(updatedAt)}` : ''}`}
+      subtitle={`${pinnedMatch ? `指定场次「${pinnedMatch}」` : '下一场对手情报'} · 比赛日实时${updatedAt ? ` · 更新于 ${formatUpdatedAt(updatedAt)}` : ''}`}
       actions={actions}
     >
       {stale ? (
         <div className="banner banner-warn" role="status">
           刷新失败，下面显示的是上次数据；网络恢复后点右上角「刷新」。
+        </div>
+      ) : null}
+
+      {pinnedMatch ? (
+        <div className="banner banner-info" role="status">
+          <span>正在查看指定场次「{pinnedMatch}」的简报。</span>
+          <button
+            type="button"
+            className="btn btn-secondary btn-small"
+            onClick={() => {
+              const next = new URLSearchParams(searchParams);
+              next.delete('match');
+              setSearchParams(next, { replace: true });
+            }}
+          >
+            回到自动（按时间最近一场）
+          </button>
         </div>
       ) : null}
 

@@ -243,6 +243,49 @@ export interface TacticReport {
   [key: string]: unknown;
 }
 
+/* ------------------------------------------------------------------ */
+/* 赛程（docs/03 §3）                                                  */
+/* ------------------------------------------------------------------ */
+
+export interface ScheduleMatch {
+  match_label: string;
+  match_no?: number | null;
+  /** 服务端已转成 +08:00 的本地时间串。 */
+  scheduled_at?: string | null;
+  red_1?: string | null;
+  red_2?: string | null;
+  blue_1?: string | null;
+  blue_2?: string | null;
+  status?: 'scheduled' | 'done' | 'cancelled' | string | null;
+}
+
+export interface ScheduleTeamRef {
+  team_key: string;
+  team_name?: string | null;
+}
+
+/** GET /api/matches?upcoming=1 的 upcoming 块：服务端按「下一场开始前 10 秒」算出的我方下一场。 */
+export interface ScheduleUpcoming extends ScheduleMatch {
+  opponents?: ScheduleTeamRef[];
+  allies?: ScheduleTeamRef[];
+  relation?: Record<string, TacticRelation>;
+}
+
+export interface ScheduleResponse {
+  total?: number;
+  items?: ScheduleMatch[];
+  upcoming?: ScheduleUpcoming | null;
+  upcoming_note?: string;
+}
+
+/** GET /api/config/settings：my_team_keys 决定「哪场是我方比赛」。 */
+export interface AppSettings {
+  season?: string;
+  game_name?: string;
+  config_ver?: string;
+  my_team_keys?: string[];
+}
+
 export interface ReportRow {
   [key: string]: unknown;
 }

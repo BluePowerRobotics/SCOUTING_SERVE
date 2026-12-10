@@ -125,7 +125,7 @@ def test_team_report_error_paths(api, client):
 
 def test_tactic_board(api, client):
     _seed(api)
-    api.import_matches([("Q-1", "1", "2026-12-10 09:00", "19725", "", "20001", "")])
+    api.import_matches([("Q-1", "1", "2099-12-10 09:00", "19725", "", "20001", "")])
     api.on_field(
         "20001",
         "Q-1",

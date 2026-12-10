@@ -161,7 +161,7 @@ def test_patch_readonly_fields_rejected(api, client):
 
 def test_patch_empty_keys_allowed_and_upcoming_gives_hint(api, client):
     api.seed_two_teams()
-    api.import_matches([("Q-1", "1", "2026-12-10 09:00", "19725", "", "20001", "")])
+    api.import_matches([("Q-1", "1", "2099-12-10 09:00", "19725", "", "20001", "")])
 
     resp = client.patch("/api/config/settings", json={"my_team_keys": []})
     assert resp.status_code == 200, resp.text
@@ -174,7 +174,7 @@ def test_patch_empty_keys_allowed_and_upcoming_gives_hint(api, client):
 
 def test_patch_changes_upcoming_opponents(api, client):
     api.seed_two_teams()  # 19725 我方 / 20001 对手甲 / 20002 对手乙
-    api.import_matches([("Q-1", "1", "2026-12-10 09:00", "19725", "20001", "20002", "")])
+    api.import_matches([("Q-1", "1", "2099-12-10 09:00", "19725", "20001", "20002", "")])
 
     first = client.get("/api/matches", params={"upcoming": 1}).json()["upcoming"]
     assert first["match_label"] == "Q-1"

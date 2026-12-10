@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
 
 from ..core.timeutil import utc_now
@@ -12,6 +13,56 @@ from .rows import parse_payload
 
 NUMBER_KEY_RE = re.compile(r"^\d{4,5}$")
 NOW_SQL = "strftime('%Y-%m-%dT%H:%M:%SZ','now')"
+
+# 比赛日推进规则（用户 2026-12-10 拍板）：一场的结束时间 = 下一场开始时间 - 10 秒；
+# 最后一场没有「下一场」，按相邻场间隔顺延。
+END_BUFFER_SECONDS = 10
+DEFAULT_MATCH_MINUTES = 6
+
+
+def _parse_scheduled_at(value: Any) -> datetime | None:
+    if not value:
+        return None
+    text = str(value).strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def match_end_times(conn: sqlite3.Connection) -> dict[int, datetime | None]:
+    """每场比赛的结束时间（match id → UTC datetime）。
+
+    规则：结束 = 下一场开始 - END_BUFFER_SECONDS；末场按相邻场间隔顺延。
+    scheduled_at 为空的场没有时间轴，返回 None（视为尚未安排、永不结束）。
+    """
+    rows = conn.execute(
+        "SELECT id, scheduled_at FROM event_match "
+        "ORDER BY (scheduled_at IS NULL), scheduled_at, match_no, id"
+    ).fetchall()
+    starts = [_parse_scheduled_at(row["scheduled_at"]) for row in rows]
+    ends: dict[int, datetime | None] = {}
+    for index, row in enumerate(rows):
+        start = starts[index]
+        if start is None:
+            ends[row["id"]] = None
+            continue
+        if index + 1 < len(rows) and starts[index + 1] is not None:
+            ends[row["id"]] = starts[index + 1] - timedelta(seconds=END_BUFFER_SECONDS)
+        else:
+            duration = (
+                start - starts[index - 1]
+                if index > 0 and starts[index - 1] is not None
+                else timedelta(minutes=DEFAULT_MATCH_MINUTES)
+            )
+            ends[row["id"]] = start + duration
+    return ends
 
 
 def my_team_keys(conn: sqlite3.Connection) -> list[str]:
@@ -26,7 +77,11 @@ def my_team_keys(conn: sqlite3.Connection) -> list[str]:
 
 
 def next_own_match(conn: sqlite3.Connection, mine: Iterable[str]) -> sqlite3.Row | None:
-    """D-027：我方下一场比赛（scheduled_at 为空的排最后，D-076）。"""
+    """D-027：我方下一场比赛（按比赛日时间推进）。
+
+    一场比赛在「下一场开始前 10 秒」结束；已结束的场不再作为「下一场」返回。
+    scheduled_at 为空的排最后（D-076），且不参与时间推进（视为尚未安排具体时刻）。
+    """
     keys = [k for k in mine]
     if not keys:
         return None
@@ -36,9 +91,14 @@ def next_own_match(conn: sqlite3.Connection, mine: Iterable[str]) -> sqlite3.Row
         WHERE status = 'scheduled'
           AND (red_1 IN ({marks}) OR red_2 IN ({marks}) OR blue_1 IN ({marks}) OR blue_2 IN ({marks}))
         ORDER BY (scheduled_at IS NULL), scheduled_at, match_no, id
-        LIMIT 1
     """
-    return conn.execute(sql, keys * 4).fetchone()
+    ends = match_end_times(conn)
+    now = _utc_now()
+    for row in conn.execute(sql, keys * 4).fetchall():
+        end = ends.get(row["id"])
+        if end is None or end > now:
+            return row
+    return None
 
 
 def opponents_of(match_row: sqlite3.Row, mine: Iterable[str]) -> list[str]:

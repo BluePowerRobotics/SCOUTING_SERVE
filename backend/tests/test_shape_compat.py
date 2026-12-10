@@ -123,7 +123,7 @@ def test_tap_dots_invalid_shapes_400(api, client, bad_value):
 # ---------------------------------------------------------------- on_field + 报告
 def _seed_match(api):
     api.seed_two_teams()
-    api.import_matches([("Q-77", "77", "2026-12-10 14:00", "19725", "20001", "", "")])
+    api.import_matches([("Q-77", "77", "2099-12-10 14:00", "19725", "20001", "", "")])
 
 
 def test_on_field_contract_paths_reach_team_and_tactic_reports(api, client):

@@ -11,8 +11,8 @@ def test_import_matches_and_list(api, client):
     _seed(api)
     resp = api.import_matches(
         [
-            ("Q-1", "1", "2026-12-10 09:00", "19725", "", "20001", ""),
-            ("Q-2", "2", "2026-12-10 09:40", "20001", "", "19725", ""),
+            ("Q-1", "1", "2099-12-10 09:00", "19725", "", "20001", ""),
+            ("Q-2", "2", "2099-12-10 09:40", "20001", "", "19725", ""),
         ]
     )
     assert resp.status_code == 200, resp.text
@@ -34,21 +34,21 @@ def test_import_matches_and_list(api, client):
 
 def test_import_matches_upserts_and_keeps_status(api, client):
     _seed(api)
-    api.import_matches([("Q-1", "1", "2026-12-10 09:00", "19725", "", "20001", "")])
-    again = api.import_matches([("Q-1", "1", "2026-12-10 11:30", "19725", "", "20001", "")])
+    api.import_matches([("Q-1", "1", "2099-12-10 09:00", "19725", "", "20001", "")])
+    again = api.import_matches([("Q-1", "1", "2099-12-10 11:30", "19725", "", "20001", "")])
     body = again.json()
     assert body["imported"] == 0 and body["updated"] == 1
 
     item = client.get("/api/matches").json()["items"][0]
-    assert item["scheduled_at"].startswith("2026-12-10T11:30")
+    assert item["scheduled_at"].startswith("2099-12-10T11:30")
 
 
 def test_upcoming_points_at_my_next_match(api, client):
     _seed(api)
     api.import_matches(
         [
-            ("Q-1", "1", "2026-12-10 09:00", "19725", "", "20001", ""),
-            ("Q-2", "2", "2026-12-10 09:40", "20001", "", "19725", ""),
+            ("Q-1", "1", "2099-12-10 09:00", "19725", "", "20001", ""),
+            ("Q-2", "2", "2099-12-10 09:40", "20001", "", "19725", ""),
         ]
     )
     payload = client.get("/api/matches", params={"upcoming": 1}).json()
@@ -61,8 +61,8 @@ def test_upcoming_points_at_my_next_match(api, client):
     # 改时间后"下一场"跟着变
     api.import_matches(
         [
-            ("Q-1", "1", "2026-12-10 12:00", "19725", "", "20001", ""),
-            ("Q-2", "2", "2026-12-10 10:40", "20001", "", "19725", ""),
+            ("Q-1", "1", "2099-12-10 12:00", "19725", "", "20001", ""),
+            ("Q-2", "2", "2099-12-10 10:40", "20001", "", "19725", ""),
         ]
     )
     payload = client.get("/api/matches", params={"upcoming": 1}).json()
@@ -78,7 +78,7 @@ def test_upcoming_null_when_no_schedule(api, client):
 
 def test_import_matches_warnings_for_unknown_teams(api, client):
     _seed(api)
-    body = api.import_matches([("Q-9", "9", "2026-12-10 15:00", "29999", "", "", "")]).json()
+    body = api.import_matches([("Q-9", "9", "2099-12-10 15:00", "29999", "", "", "")]).json()
     assert body["imported"] == 1
     assert body["warnings"], body
     assert "不在队伍库" in body["warnings"][0]
@@ -96,7 +96,7 @@ def test_import_matches_skips_bad_time(api):
 
 def test_list_matches_status_filter(api, client):
     _seed(api)
-    api.import_matches([("Q-1", "1", "2026-12-10 09:00", "19725", "", "20001", "")])
+    api.import_matches([("Q-1", "1", "2099-12-10 09:00", "19725", "", "20001", "")])
     assert client.get("/api/matches", params={"status": "done"}).json()["total"] == 0
     assert client.get("/api/matches", params={"status": "scheduled"}).json()["total"] == 1
 

@@ -1,70 +1,70 @@
 @echo off
-chcp 65001 >nul
+chcp 936 >nul
 setlocal EnableDelayedExpansion
 cd /d "%~dp0"
 
 echo ============================================================
-echo  SCOUTING_SERVE  -  ä¸´æ—¶å…¬ç½‘éš§é“ï¼ˆCloudflare Quick Tunnelï¼‰
+echo  SCOUTING_SERVE  -  ÁÙÊ±¹«ÍøËíµÀ£¨Cloudflare Quick Tunnel£©
 echo ============================================================
 echo.
 
 set "LOG=%~dp0tunnel.log"
 set "URLFILE=%~dp0tunnel-url.txt"
 
-rem ---- æ‰¾ cloudflaredï¼šä¾¿æº exe ä¼˜å…ˆï¼Œå…¶æ¬¡ PATHï¼ˆMSI å®‰è£…ï¼‰ï¼Œæœ€åä¸¤ä¸ªé»˜è®¤å®‰è£…ç›®å½• ----
+rem ---- ÕÒ cloudflared£º±ãĞ¯ exe ÓÅÏÈ£¬Æä´Î PATH£¨MSI °²×°£©£¬×îºóÁ½¸öÄ¬ÈÏ°²×°Ä¿Â¼ ----
 set "CF="
 if exist "%~dp0cloudflared\cloudflared.exe" set "CF=%~dp0cloudflared\cloudflared.exe"
 if not defined CF for /f "delims=" %%i in ('where cloudflared 2^>nul') do if not defined CF set "CF=%%i"
 if not defined CF for %%p in ("C:\Program Files\cloudflared\cloudflared.exe" "C:\Program Files (x86)\cloudflared\cloudflared.exe") do if not defined CF if exist "%%~p" set "CF=%%~p"
 
 if not defined CF (
-  echo [é”™è¯¯] æ²¡æ‰¾åˆ° cloudflaredï¼ˆä¸‰ç§ä½ç½®éƒ½æ²¡æœ‰ï¼‰
+  echo [´íÎó] Ã»ÕÒµ½ cloudflared£¨ÈıÖÖÎ»ÖÃ¶¼Ã»ÓĞ£©
   echo.
-  echo ä»»é€‰ä¸€ç§è£…å¥½å†åŒå‡»æœ¬æ–‡ä»¶ï¼š
-  echo   1. å…å®‰è£… exeï¼Œæ”¾åˆ°ï¼š
+  echo ÈÎÑ¡Ò»ÖÖ×°ºÃÔÙË«»÷±¾ÎÄ¼ş£º
+  echo   1. Ãâ°²×° exe£¬·Åµ½£º
   echo        %~dp0cloudflared\cloudflared.exe
-  echo   2. MSI å®‰è£…åŒ…ï¼ˆè£…å®Œåœ¨ PATH é‡Œå°±èƒ½è¢«æ‰¾åˆ°ï¼‰
+  echo   2. MSI °²×°°ü£¨×°ÍêÔÚ PATH Àï¾ÍÄÜ±»ÕÒµ½£©
   echo.
-  echo ä¸‹è½½åœ°å€å’Œå›½å†…é•œåƒåšæ³•è§ï¼š
-  echo     deploy\å…¬ç½‘æ¥å…¥é…ç½®æŒ‡å—.md  ç¬¬ 1.1 èŠ‚
+  echo ÏÂÔØµØÖ·ºÍ¹úÄÚ¾µÏñ×ö·¨¼û£º
+  echo     deploy\¹«Íø½ÓÈëÅäÖÃÖ¸ÄÏ.md  µÚ 1.1 ½Ú
   echo.
   pause
   exit /b 1
 )
-echo ä½¿ç”¨ cloudflaredï¼š %CF%
+echo Ê¹ÓÃ cloudflared£º %CF%
 
-echo [1/3] æ£€æŸ¥æœ¬åœ°åç«¯æ˜¯å¦åœ¨è·‘ï¼ˆ127.0.0.1:8000ï¼‰...
+echo [1/3] ¼ì²é±¾µØºó¶ËÊÇ·ñÔÚÅÜ£¨127.0.0.1:8000£©...
 curl -s -o nul -w "%%{http_code}" http://127.0.0.1:8000/api/health > "%TEMP%\cf_health.txt" 2>nul
 set /p HC=<"%TEMP%\cf_health.txt"
 del /q "%TEMP%\cf_health.txt" 2>nul
 
 if not "%HC%"=="200" (
   echo.
-  echo [è­¦å‘Š] åç«¯æ²¡å“åº”ï¼ˆHTTP=%HC%ï¼‰ã€‚éš§é“ä¼šèµ·æ¥ï¼Œä½†æ‰“å¼€åªä¼šçœ‹åˆ° 502ã€‚
-  echo         å¦å¼€ä¸€ä¸ªçª—å£è·‘ï¼š
+  echo [¾¯¸æ] ºó¶ËÃ»ÏìÓ¦£¨HTTP=%HC%£©¡£ËíµÀ»áÆğÀ´£¬µ«´ò¿ªÖ»»á¿´µ½ 502¡£
+  echo         Áí¿ªÒ»¸ö´°¿ÚÅÜ£º
   echo             cd /d G:\SCOUTING_SERVE
   echo             python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
   echo.
-  choice /c YN /m "ä»ç„¶ç»§ç»­èµ·éš§é“å—"
+  choice /c YN /m "ÈÔÈ»¼ÌĞøÆğËíµÀÂğ"
   if errorlevel 2 exit /b 1
 ) else (
-  echo       åç«¯æ­£å¸¸ã€‚
+  echo       ºó¶ËÕı³£¡£
 )
 
 echo.
-echo [2/3] å¯åŠ¨éš§é“ï¼Œæ­£åœ¨ç”³è¯·ä¸´æ—¶åœ°å€ï¼ˆé€šå¸¸ 3-10 ç§’ï¼›å¤±è´¥ä¼šè‡ªåŠ¨é‡è¯•ï¼‰...
+echo [2/3] Æô¶¯ËíµÀ£¬ÕıÔÚÉêÇëÁÙÊ±µØÖ·£¨Í¨³£ 3-10 Ãë£»Ê§°Ü»á×Ô¶¯ÖØÊÔ£©...
 echo.
 
 del /q "%LOG%" 2>nul
 del /q "%URLFILE%" 2>nul
 
 start "" /b powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-  "$log='%LOG%'; $out='%URLFILE%'; for($i=0;$i -lt 1800;$i++){ Start-Sleep -Milliseconds 500; if(Test-Path $log){ $m=Select-String -Path $log -Pattern 'https://[a-z0-9-]+\.trycloudflare\.com' -AllMatches -ErrorAction SilentlyContinue | Select-Object -First 1; if($m){ $u=$m.Matches[0].Value; Set-Content -Path $out -Value $u -Encoding ASCII; Write-Host ''; Write-Host '============================================================' -ForegroundColor Green; Write-Host ('  å…¬ç½‘åœ°å€ï¼š ' + $u) -ForegroundColor Green; Write-Host '============================================================' -ForegroundColor Green; Write-Host ''; break } } }"
+  "$log='%LOG%'; $out='%URLFILE%'; for($i=0;$i -lt 1800;$i++){ Start-Sleep -Milliseconds 500; if(Test-Path $log){ $m=Select-String -Path $log -Pattern 'https://[a-z0-9-]+\.trycloudflare\.com' -AllMatches -ErrorAction SilentlyContinue | Select-Object -First 1; if($m){ $u=$m.Matches[0].Value; Set-Content -Path $out -Value $u -Encoding ASCII; Write-Host ''; Write-Host '============================================================' -ForegroundColor Green; Write-Host ('  ¹«ÍøµØÖ·£º ' + $u) -ForegroundColor Green; Write-Host '============================================================' -ForegroundColor Green; Write-Host ''; break } } }"
 
 echo ============================================================
-echo  æ³¨æ„ï¼šä¸‹é¢è¿™ä¸ªçª—å£ä¸èƒ½å…³ã€‚å…³æ‰éš§é“å°±æ–­ã€‚
-echo  åœ°å€å‡ºç°åä¼šè‡ªåŠ¨å†™è¿› deploy\tunnel-url.txt
-echo  æ‰‹æœºç”¨ 4Gï¼ˆå…³ Wi-Fiï¼‰æ‰“å¼€åœ°å€éªŒè¯ä¸€æ¬¡ã€‚
+echo  ×¢Òâ£ºÏÂÃæÕâ¸ö´°¿Ú²»ÄÜ¹Ø¡£¹ØµôËíµÀ¾Í¶Ï¡£
+echo  µØÖ·³öÏÖºó»á×Ô¶¯Ğ´½ø deploy\tunnel-url.txt
+echo  ÊÖ»úÓÃ 4G£¨¹Ø Wi-Fi£©´ò¿ªµØÖ·ÑéÖ¤Ò»´Î¡£
 echo ============================================================
 echo.
 
@@ -78,18 +78,18 @@ del /q "%LOG%" 2>nul
 if not errorlevel 1 goto tunnel_ended
 if %TRY% GEQ 8 goto tunnel_gaveup
 echo.
-echo [é‡è¯• %TRY%/8] è¿™æ¬¡æ²¡ç”³è¯·åˆ°åœ°å€ï¼ˆCloudflare ä¸´æ—¶ 429 é™æµå¾ˆå¸¸è§ï¼‰ã€‚15 ç§’åå†è¯•...
+echo [ÖØÊÔ %TRY%/8] Õâ´ÎÃ»ÉêÇëµ½µØÖ·£¨Cloudflare ÁÙÊ± 429 ÏŞÁ÷ºÜ³£¼û£©¡£15 ÃëºóÔÙÊÔ...
 timeout /t 15 /nobreak >nul
 goto tunnel_try
 
 :tunnel_gaveup
 echo.
-echo [å¤±è´¥] è¿ç»­ 8 æ¬¡éƒ½æ²¡ç”³è¯·åˆ°ä¸´æ—¶åœ°å€ã€‚
-echo        åˆ«å†è€—äº†ï¼šæ”¹ç”¨å±€åŸŸç½‘ç›´è¿ï¼ˆdeploy\start-lan.batï¼‰ï¼Œè¿‡å‡ åˆ†é’Ÿå†å›æ¥åŒå‡»æœ¬æ–‡ä»¶ã€‚
+echo [Ê§°Ü] Á¬Ğø 8 ´Î¶¼Ã»ÉêÇëµ½ÁÙÊ±µØÖ·¡£
+echo        ±ğÔÙºÄÁË£º¸ÄÓÃ¾ÖÓòÍøÖ±Á¬£¨deploy\start-lan.bat£©£¬¹ı¼¸·ÖÖÓÔÙ»ØÀ´Ë«»÷±¾ÎÄ¼ş¡£
 pause
 exit /b 1
 
 :tunnel_ended
 echo.
-echo éš§é“å·²é€€å‡ºã€‚
+echo ËíµÀÒÑÍË³ö¡£
 pause

@@ -1,11 +1,11 @@
 @echo off
-chcp 65001 >nul
+chcp 936 >nul
 setlocal
 cd /d "%~dp0.."
 
 echo ============================================================
-echo  SCOUTING_SERVE  -  å¯åŠ¨æœåŠ¡ï¼ˆä»…æœ¬æœºï¼‰
-echo  æ‰‹æœº / å…¶å®ƒç”µè„‘è¯·ç”¨ï¼šdeploy\start-lan.bat
+echo  SCOUTING_SERVE  -  Æô¶¯·şÎñ£¨½ö±¾»ú£©
+echo  ÊÖ»ú / ÆäËüµçÄÔÇëÓÃ£ºdeploy\start-lan.bat
 echo ============================================================
 echo.
 
@@ -17,13 +17,13 @@ if errorlevel 1 (
 )
 
 echo.
-echo [2/2] å¯åŠ¨æœåŠ¡ï¼š http://127.0.0.1:8000
+echo [2/2] Æô¶¯·şÎñ£º http://127.0.0.1:8000
 echo.
-echo   - æŠ¥å‘Šé¡µ      http://127.0.0.1:8000/report
-echo   - é˜Ÿä¼åˆ—è¡¨    http://127.0.0.1:8000/teams
-echo   - æ¥å£æ–‡æ¡£    http://127.0.0.1:8000/docs
+echo   - ±¨¸æÒ³      http://127.0.0.1:8000/report
+echo   - ¶ÓÎéÁĞ±í    http://127.0.0.1:8000/teams
+echo   - ½Ó¿ÚÎÄµµ    http://127.0.0.1:8000/docs
 echo.
-echo  æŒ‰ Ctrl+C åœæ­¢ã€‚è¿™ä¸ªçª—å£ä¸èƒ½å…³ã€‚
+echo  °´ Ctrl+C Í£Ö¹¡£Õâ¸ö´°¿Ú²»ÄÜ¹Ø¡£
 echo.
 
 start "" /b cmd /c "timeout /t 3 >nul & start http://127.0.0.1:8000"
@@ -31,5 +31,5 @@ start "" /b cmd /c "timeout /t 3 >nul & start http://127.0.0.1:8000"
 %PY% -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
 
 echo.
-echo æœåŠ¡å·²é€€å‡ºã€‚
+echo ·şÎñÒÑÍË³ö¡£
 pause

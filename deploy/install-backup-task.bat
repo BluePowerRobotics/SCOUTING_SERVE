@@ -1,12 +1,12 @@
 @echo off
-chcp 65001 >nul
+chcp 936 >nul
 setlocal EnableExtensions
-title å®‰è£…æ¯å°æ—¶å¤‡ä»½è®¡åˆ’ä»»åŠ¡ - SCOUTING_SERVE
+title °²×°Ã¿Ð¡Ê±±¸·Ý¼Æ»®ÈÎÎñ - SCOUTING_SERVE
 
 echo ============================================================
-echo  SCOUTING_SERVE æ¯å°æ—¶å¤‡ä»½è®¡åˆ’ä»»åŠ¡ â€”â€” å®‰è£…
-echo  ä»»åŠ¡åï¼šSCOUTING_SERVE_BACKUP
-echo  é¢‘çŽ‡ï¼šæ¯å°æ—¶æ•´ç‚¹ï¼›æ‰§è¡Œï¼špython scripts\backup.py --json
+echo  SCOUTING_SERVE Ã¿Ð¡Ê±±¸·Ý¼Æ»®ÈÎÎñ ¡ª¡ª °²×°
+echo  ÈÎÎñÃû£ºSCOUTING_SERVE_BACKUP
+echo  ÆµÂÊ£ºÃ¿Ð¡Ê±Õûµã£»Ö´ÐÐ£ºpython scripts\backup.py --json
 echo ============================================================
 echo.
 
@@ -14,82 +14,82 @@ set "TASK_NAME=SCOUTING_SERVE_BACKUP"
 for %%I in ("%~dp0..") do set "PROJECT_DIR=%%~fI"
 set "BACKUP_SCRIPT=%PROJECT_DIR%\scripts\backup.py"
 
-echo [1/5] æŸ¥æ‰¾ Python å’Œå¤‡ä»½è„šæœ¬...
+echo [1/5] ²éÕÒ Python ºÍ±¸·Ý½Å±¾...
 set "PYTHON="
 for /f "delims=" %%I in ('where python 2^>nul') do if not defined PYTHON set "PYTHON=%%I"
 if not defined PYTHON (
-    echo   [é”™è¯¯] æ‰¾ä¸åˆ° pythonã€‚è¯·å…ˆå®‰è£… Python 3.11+ï¼Œå®‰è£…æ—¶å‹¾é€‰ "Add python.exe to PATH"ã€‚
+    echo   [´íÎó] ÕÒ²»µ½ python¡£ÇëÏÈ°²×° Python 3.11+£¬°²×°Ê±¹´Ñ¡ "Add python.exe to PATH"¡£
     goto :fail
 )
 echo   python = %PYTHON%
 if not exist "%BACKUP_SCRIPT%" (
-    echo   [é”™è¯¯] æ‰¾ä¸åˆ°å¤‡ä»½è„šæœ¬ï¼š%BACKUP_SCRIPT%
+    echo   [´íÎó] ÕÒ²»µ½±¸·Ý½Å±¾£º%BACKUP_SCRIPT%
     goto :fail
 )
-echo   è„šæœ¬   = %BACKUP_SCRIPT%
+echo   ½Å±¾   = %BACKUP_SCRIPT%
 echo.
 
-echo [2/5] åˆ é™¤æ—§ä»»åŠ¡ï¼ˆå¹‚ç­‰ï¼šé‡å¤è¿è¡Œä¸ä¼šæŠ¥é”™ï¼‰...
+echo [2/5] É¾³ý¾ÉÈÎÎñ£¨ÃÝµÈ£ºÖØ¸´ÔËÐÐ²»»á±¨´í£©...
 schtasks /delete /tn "%TASK_NAME%" /f >nul 2>nul
-echo   å·²æ¸…ç†æ—§ä»»åŠ¡ï¼ˆé¦–æ¬¡å®‰è£…æ—¶æœ¬æ¥å°±æ²¡æœ‰æ—§ä»»åŠ¡ï¼Œå±žæ­£å¸¸ï¼‰
+echo   ÒÑÇåÀí¾ÉÈÎÎñ£¨Ê×´Î°²×°Ê±±¾À´¾ÍÃ»ÓÐ¾ÉÈÎÎñ£¬ÊôÕý³££©
 echo.
 
-echo [3/5] ç”Ÿæˆæ‰§è¡Œå…¥å£å¹¶æ³¨å†Œæ¯å°æ—¶ä»»åŠ¡...
-rem schtasks å‘½ä»¤è¡Œæ— æ³•ç›´æŽ¥æŒ‡å®š"å·¥ä½œç›®å½•"ï¼Œè€Œ /tr é‡ŒåµŒå¥—å¼•å·åˆå®¹æ˜“è¢«äºŒæ¬¡è§£æžå‡ºé”™ã€‚
-rem æ‰€ä»¥è¿™é‡Œç”Ÿæˆä¸€ä¸ª wrapperï¼šå…ˆ cd /d åˆ°é¡¹ç›®æ ¹ï¼Œå†è°ƒç”¨ python scripts\backup.py --jsonã€‚
-rem wrapper æ–‡ä»¶åå¸¦ .local.ï¼Œå·²è¢« .gitignore æŽ’é™¤ï¼Œä¸ä¼šè¿›ä»“åº“ï¼›é‡è£…ä¼šè¦†ç›–å®ƒã€‚
+echo [3/5] Éú³ÉÖ´ÐÐÈë¿Ú²¢×¢²áÃ¿Ð¡Ê±ÈÎÎñ...
+rem schtasks ÃüÁîÐÐÎÞ·¨Ö±½ÓÖ¸¶¨"¹¤×÷Ä¿Â¼"£¬¶ø /tr ÀïÇ¶Ì×ÒýºÅÓÖÈÝÒ×±»¶þ´Î½âÎö³ö´í¡£
+rem ËùÒÔÕâÀïÉú³ÉÒ»¸ö wrapper£ºÏÈ cd /d µ½ÏîÄ¿¸ù£¬ÔÙµ÷ÓÃ python scripts\backup.py --json¡£
+rem wrapper ÎÄ¼þÃû´ø .local.£¬ÒÑ±» .gitignore ÅÅ³ý£¬²»»á½ø²Ö¿â£»ÖØ×°»á¸²¸ÇËü¡£
 set "WRAPPER=%PROJECT_DIR%\deploy\backup-task.local.bat"
 > "%WRAPPER%" echo @echo off
 >> "%WRAPPER%" echo cd /d "%PROJECT_DIR%"
 >> "%WRAPPER%" echo "%PYTHON%" "%BACKUP_SCRIPT%" --json
 schtasks /create /tn "%TASK_NAME%" /tr "\"%WRAPPER%\"" /sc hourly /mo 1 /st 00:00 /f >nul
 if errorlevel 1 (
-    echo   [é”™è¯¯] schtasks /create å¤±è´¥ã€‚è¯·å³é”®"ä»¥ç®¡ç†å‘˜èº«ä»½è¿è¡Œ"æœ¬è„šæœ¬åŽé‡è¯•ã€‚
-    echo         æ‰‹åŠ¨æŽ’æŸ¥ï¼šschtasks /create /tn "%TASK_NAME%" /tr "\"%WRAPPER%\"" /sc hourly /mo 1 /st 00:00 /f
+    echo   [´íÎó] schtasks /create Ê§°Ü¡£ÇëÓÒ¼ü"ÒÔ¹ÜÀíÔ±Éí·ÝÔËÐÐ"±¾½Å±¾ºóÖØÊÔ¡£
+    echo         ÊÖ¶¯ÅÅ²é£ºschtasks /create /tn "%TASK_NAME%" /tr "\"%WRAPPER%\"" /sc hourly /mo 1 /st 00:00 /f
     goto :fail
 )
-echo   å·²æ³¨å†Œï¼š%TASK_NAME%
-echo   æ‰§è¡Œå…¥å£ï¼š%WRAPPER%
+echo   ÒÑ×¢²á£º%TASK_NAME%
+echo   Ö´ÐÐÈë¿Ú£º%WRAPPER%
 echo.
 
-echo [4/5] æŸ¥è¯¢ä»»åŠ¡æ˜¯å¦çœŸçš„å­˜åœ¨...
+echo [4/5] ²éÑ¯ÈÎÎñÊÇ·ñÕæµÄ´æÔÚ...
 schtasks /query /tn "%TASK_NAME%" /fo list
 if errorlevel 1 (
-    echo   [é”™è¯¯] æŸ¥è¯¢ä¸åˆ°åˆšæ³¨å†Œçš„ä»»åŠ¡ã€‚
+    echo   [´íÎó] ²éÑ¯²»µ½¸Õ×¢²áµÄÈÎÎñ¡£
     goto :fail
 )
 echo.
 
-echo [5/5] ç«‹åˆ»è·‘ä¸€æ¬¡ï¼ˆä¸ç”¨ç­‰ä¸‹ä¸€ä¸ªæ•´ç‚¹ï¼‰...
+echo [5/5] Á¢¿ÌÅÜÒ»´Î£¨²»ÓÃµÈÏÂÒ»¸öÕûµã£©...
 schtasks /run /tn "%TASK_NAME%"
 if errorlevel 1 (
-    echo   [é”™è¯¯] è§¦å‘ä»»åŠ¡å¤±è´¥ã€‚
+    echo   [´íÎó] ´¥·¢ÈÎÎñÊ§°Ü¡£
     goto :fail
 )
-rem ç­‰ä»»åŠ¡è·‘å®Œï¼štimeout åœ¨"è¾“å…¥è¢«é‡å®šå‘"æ—¶ä¼šç›´æŽ¥å¤±è´¥ï¼Œping æœ€ç¨³ï¼ˆçº¦ 6 ç§’ï¼‰
+rem µÈÈÎÎñÅÜÍê£ºtimeout ÔÚ"ÊäÈë±»ÖØ¶¨Ïò"Ê±»áÖ±½ÓÊ§°Ü£¬ping ×îÎÈ£¨Ô¼ 6 Ãë£©
 ping -n 7 127.0.0.1 >nul
 echo.
-echo   æœ€æ–°å¤‡ä»½ç›®å½•ï¼ˆ%PROJECT_DIR%\backups\ï¼‰ï¼š
+echo   ×îÐÂ±¸·ÝÄ¿Â¼£¨%PROJECT_DIR%\backups\£©£º
 set "LATEST="
 if exist "%PROJECT_DIR%\backups" (
     for /f "delims=" %%D in ('dir /b /ad /o-n "%PROJECT_DIR%\backups" 2^>nul') do if not defined LATEST set "LATEST=%%D"
 )
 if defined LATEST (
-    echo     %LATEST%   ^<-- æœ€æ–°
+    echo     %LATEST%   ^<-- ×îÐÂ
 ) else (
-    echo     ï¼ˆè¿˜æ²¡æœ‰å¤‡ä»½ç›®å½•ï¼šä»»åŠ¡å¯èƒ½æ²¡è·‘æˆåŠŸã€‚æŽ’æŸ¥ï¼šschtasks /query /tn %TASK_NAME% /v /fo list çœ‹"ä¸Šæ¬¡è¿è¡Œç»“æžœ"ï¼‰
+    echo     £¨»¹Ã»ÓÐ±¸·ÝÄ¿Â¼£ºÈÎÎñ¿ÉÄÜÃ»ÅÜ³É¹¦¡£ÅÅ²é£ºschtasks /query /tn %TASK_NAME% /v /fo list ¿´"ÉÏ´ÎÔËÐÐ½á¹û"£©
 )
 echo.
-echo å®‰è£…å®Œæˆã€‚ä¹‹åŽæ¯å°æ—¶æ•´ç‚¹è‡ªåŠ¨å¤‡ä»½ï¼Œæœ¬åœ°ä¿ç•™ 7 ä»½ã€‚
-echo æ‰‹åŠ¨å¤‡ä»½ï¼špython scripts\backup.py      æ£€æŸ¥æ–°é²œåº¦ï¼špython scripts\backup.py --check
-echo å¸è½½ï¼šåŒå‡» deploy\uninstall-backup-task.bat
+echo °²×°Íê³É¡£Ö®ºóÃ¿Ð¡Ê±Õûµã×Ô¶¯±¸·Ý£¬±¾µØ±£Áô 7 ·Ý¡£
+echo ÊÖ¶¯±¸·Ý£ºpython scripts\backup.py      ¼ì²éÐÂÏÊ¶È£ºpython scripts\backup.py --check
+echo Ð¶ÔØ£ºË«»÷ deploy\uninstall-backup-task.bat
 echo.
 pause
 exit /b 0
 
 :fail
 echo.
-echo å®‰è£…å¤±è´¥ï¼Œä»»åŠ¡æ²¡æœ‰æ³¨å†ŒæˆåŠŸã€‚è¯·æŒ‰ä¸Šé¢çš„ [é”™è¯¯] æç¤ºå¤„ç†åŽé‡è¯•ã€‚
+echo °²×°Ê§°Ü£¬ÈÎÎñÃ»ÓÐ×¢²á³É¹¦¡£Çë°´ÉÏÃæµÄ [´íÎó] ÌáÊ¾´¦ÀíºóÖØÊÔ¡£
 echo.
 pause
 exit /b 1

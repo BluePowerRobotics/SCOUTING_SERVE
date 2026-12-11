@@ -1,37 +1,37 @@
 @echo off
-chcp 65001 >nul
+chcp 936 >nul
 rem ============================================================================
-rem  deploy/_common.bat â€”â€” start.bat ä¸ start-lan.bat å…±ç”¨çš„å¯åŠ¨å‰æ£€æŸ¥
+rem  deploy/_common.bat ¡ª¡ª start.bat Óë start-lan.bat ¹²ÓÃµÄÆô¶¯Ç°¼ì²é
 rem
-rem  ç”±è°ƒç”¨æ–¹ callï¼Œæ‰€ä»¥è¿™é‡Œä¸å†™ setlocalï¼ˆå˜é‡è¦ç•™ç»™è°ƒç”¨æ–¹ï¼šPY/APP_ENVï¼‰ã€‚
-rem  è¿”å›ï¼šerrorlevel 0 = å¯ä»¥å¯åŠ¨ï¼›1 = ç¯å¢ƒæœ‰é—®é¢˜ï¼ˆå·²æ‰“å°åŸå› ï¼Œè°ƒç”¨æ–¹è´Ÿè´£ pauseï¼‰
+rem  ÓÉµ÷ÓÃ·½ call£¬ËùÒÔÕâÀï²»Ğ´ setlocal£¨±äÁ¿ÒªÁô¸øµ÷ÓÃ·½£ºPY/APP_ENV£©¡£
+rem  ·µ»Ø£ºerrorlevel 0 = ¿ÉÒÔÆô¶¯£»1 = »·¾³ÓĞÎÊÌâ£¨ÒÑ´òÓ¡Ô­Òò£¬µ÷ÓÃ·½¸ºÔğ pause£©
 rem ============================================================================
 
 cd /d "%~dp0.."
 set "APP_ENV=prod"
 if not defined PY set "PY=python"
 
-rem Python çš„ stdout é»˜è®¤è·Ÿéšç³»ç»Ÿä»£ç é¡µï¼Œä¼šè®©ä¸­æ–‡æ—¥å¿—åœ¨ chcp 65001 ä¸‹å˜æˆä¹±ç ã€‚
-rem å¼ºåˆ¶å­è¿›ç¨‹æŒ‰ UTF-8 è¾“å‡ºï¼Œä¸æ§åˆ¶å°ä¿æŒä¸€è‡´ã€‚
-set "PYTHONIOENCODING=utf-8"
+rem ±¾ÎÄ¼şÊÇ GBK(936) ±àÂë£¬chcp 936 ÓëÖ®Æ¥Åä£¬ËùÒÔ Python Ò²Òª°´ GBK Êä³ö²Å²»»áÂÒÂë¡£
+rem PYTHONIOENCODING ÓÅÏÈÓÚ PYTHONUTF8£¬±ØĞëÏÔÊ½Éè gbk£»¼Ó :replace ÊÇ·À GBK ±íÊ¾²»ÁËµÄ×Ö·ûÅ×Òì³£¡£
+set "PYTHONIOENCODING=gbk:replace"
 set "PYTHONUTF8=1"
 
-echo  ç›®å½•ï¼š%CD%
+echo  Ä¿Â¼£º%CD%
 
 %PY% -c "import sys; print('Python', sys.version.split()[0], sys.executable)" 2>nul
 if errorlevel 1 (
-  echo [é”™è¯¯] æ‰¾ä¸åˆ° pythonã€‚è¯·ç¡®è®¤å·²å®‰è£… Python 3.11+ å¹¶åŠ å…¥ PATHã€‚
-  echo        å®‰è£…æ—¶è®°å¾—å‹¾é€‰ "Add python.exe to PATH"ã€‚
+  echo [´íÎó] ÕÒ²»µ½ python¡£ÇëÈ·ÈÏÒÑ°²×° Python 3.11+ ²¢¼ÓÈë PATH¡£
+  echo        °²×°Ê±¼ÇµÃ¹´Ñ¡ "Add python.exe to PATH"¡£
   exit /b 1
 )
 
-echo [1/2] æ£€æŸ¥ä¾èµ–...
+echo [1/2] ¼ì²éÒÀÀµ...
 %PY% -c "import fastapi, uvicorn" 2>nul
 if errorlevel 1 (
-  echo       ç¼ºå°‘ä¾èµ–ï¼Œæ­£åœ¨å®‰è£…ï¼ˆåªéœ€ä¸€æ¬¡ï¼‰...
+  echo       È±ÉÙÒÀÀµ£¬ÕıÔÚ°²×°£¨Ö»ĞèÒ»´Î£©...
   %PY% -m pip install --disable-pip-version-check -q -r backend\requirements.txt
   if errorlevel 1 (
-    echo [é”™è¯¯] ä¾èµ–å®‰è£…å¤±è´¥ã€‚æ£€æŸ¥ç½‘ç»œï¼Œæˆ–æ‰‹åŠ¨è¿è¡Œï¼š
+    echo [´íÎó] ÒÀÀµ°²×°Ê§°Ü¡£¼ì²éÍøÂç£¬»òÊÖ¶¯ÔËĞĞ£º
     echo        python -m pip install -r backend\requirements.txt
     exit /b 1
   )

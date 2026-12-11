@@ -34,6 +34,24 @@ IPV4_RE = re.compile(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b")
 ADAPTER_RE = re.compile(r"(?:adapter|适配器)\s+(.+?):\s*$", re.IGNORECASE)
 
 
+def _console_encoding() -> str:
+    """控制台实际使用的编码。
+
+    deploy/*.bat 里 chcp 936，Python 的 stdout.encoding 本来就是 gbk；
+    但某些环境（PowerShell 重定向、旧版 Python）会给出 utf-8，直接按它输出
+    就会在 GBK 控制台上变成乱码。这里以 GetConsoleOutputCP 为准。
+    """
+    try:
+        import ctypes
+
+        cp = ctypes.windll.kernel32.GetConsoleOutputCP()
+        if cp:
+            return f"cp{cp}"
+    except Exception:  # noqa: BLE001 - 非 Windows / 无控制台就退回默认
+        pass
+    return locale.getpreferredencoding(False) or "utf-8"
+
+
 def _log(message: str) -> None:
     """提示信息一律走 stderr，保证 stdout 干净（bat 用 for /f 抓 IP）。"""
     print(message, file=sys.stderr)
@@ -225,18 +243,30 @@ def print_qr(text: str) -> int:
         _log("[lan_addr] 没有可用的二维码库（qrcode / segno 都没有安装）")
         return 3
     height, width = len(matrix), len(matrix[0])
-    # 终端字符高约为宽的两倍：两行拼一行，用半块字符补正比例
-    half_block = {"11": "█", "10": "▀", "01": "▄", "00": " "}
+    # 终端字符高约为宽的两倍：两行拼一行，用半块字符补正比例。
+    # 但 GBK(936) 没有上半块 ▀（U+2580），硬用会变成 ?，二维码就废了；
+    # 所以先问编码能不能表示 ▀，不能就退回"整行整块"模式（只用 █ 和空格）。
+    encoding = _console_encoding()
+    try:
+        "▀".encode(encoding)
+        half_block: dict[str, str] | None = {"11": "█", "10": "▀", "01": "▄", "00": " "}
+    except (UnicodeEncodeError, LookupError):
+        half_block = None
     old_attr = _save_attr()
     try:
-        for row in range(0, height, 2):
-            top = matrix[row]
-            bottom = matrix[row + 1] if row + 1 < height else [False] * width
-            line = "".join(
-                half_block[("1" if top[col] else "0") + ("1" if bottom[col] else "0")]
-                for col in range(width)
-            )
-            print(line)
+        if half_block is None:
+            # 两行分开打：黑=██（方块宽高比接近 1:2，横向补一个）
+            for row in range(height):
+                print("".join("██" if cell else "  " for cell in matrix[row]))
+        else:
+            for row in range(0, height, 2):
+                top = matrix[row]
+                bottom = matrix[row + 1] if row + 1 < height else [False] * width
+                line = "".join(
+                    half_block[("1" if top[col] else "0") + ("1" if bottom[col] else "0")]
+                    for col in range(width)
+                )
+                print(line)
     finally:
         _restore_attr(old_attr)
     print()
@@ -274,9 +304,11 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    # 按控制台真实编码输出（deploy/*.bat 是 chcp 936），强行 utf-8 会乱码。
+    _enc = _console_encoding()
     for _stream in (sys.stdout, sys.stderr):
         try:
-            _stream.reconfigure(encoding="utf-8", errors="replace")
+            _stream.reconfigure(encoding=_enc, errors="replace")
         except Exception:  # noqa: BLE001 - 老环境没有 reconfigure
             pass
     raise SystemExit(main(sys.argv[1:]))

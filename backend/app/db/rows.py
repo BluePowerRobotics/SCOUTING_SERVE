@@ -25,6 +25,18 @@ def _flag(value: Any) -> bool:
     return bool(int(value or 0))
 
 
+def parse_notes(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
+    """docs/04 §13.1：``raw_response.field_notes`` 是 JSON 对象文本，NULL / '{}' 都表示无补充。
+
+    老库（v1）升级上来的行这一列是 NULL，也要能安全读出来。
+    """
+    try:
+        raw = row["field_notes"]
+    except (IndexError, KeyError):
+        return {}
+    return parse_payload(raw)
+
+
 def team_dict(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
     return {
         "team_key": row["team_key"],
@@ -58,6 +70,8 @@ def response_dict(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
         "match_label": row["match_label"],
         "submitter": row["submitter"],
         "payload": parse_payload(row["payload"]),
+        # docs/04 §13.1（v0.2）：每题补充文字，与 payload 分开返回；无补充时是 {}。
+        "field_notes": parse_notes(row),
         "is_superseded": _flag(row["is_superseded"]),
         "pending_media": _flag(row["pending_media"]),
         "flagged": _flag(row["flagged"]),

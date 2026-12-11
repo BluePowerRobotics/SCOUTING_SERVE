@@ -1,10 +1,19 @@
-"""报表接口（契约 §5）：总览表、单队情报页、战术板。
+"""报表接口（契约 §5、§10.4–§10.7）：总览表、单队情报页、战术简报、建议选盟。
 
 口径（D-097 / D-098 / D-082，写死在这里，别在别处再算一遍）：
 
 - 均值分母 = **填了该字段**且 ``is_superseded=0`` 的行；没有样本返回 ``null``，不是 0。
-- 率类字段（能否投大球等）额外给 ``*_sample_n``，让看板能说清"几个人看到过"。
+- 率类字段额外给 ``*_n``（参与统计的场次数），让看板能说清"几个人看到过"。
 - 已作废的旧流水不进任何均值；单队页单独给 ``superseded_count`` 说明被覆盖了几条。
+
+v0.2（docs/03 §10.4–§10.7 / docs/04 §13 / D-122～D-144）在这里新增的派生口径：
+
+- ``auto_stability``：``round(5 × (0.5×PARK率 + 0.5×自动命中率))``（D-127）。
+- ``collision_score``：由 ``collision_effect`` 症状推导 1/2/4，其余不计入（D-136）。
+- ``defense_score`` / ``speed_score`` / ``interference_score``：1–5；旧 0–10 记录读取时
+  ×0.5 四舍五入到 0.5 档，``interference_effect`` 6 档按 §10.11 映射，均不回写。
+- 旧列名（``avg_auto_balls``、``avg_defense`` 等）**不再返回**；``avg_score`` /
+  ``can_shoot_large`` / ``record_count`` 保留在行里但不作为列。
 """
 
 from __future__ import annotations
@@ -14,31 +23,57 @@ import sqlite3
 from statistics import fmean
 from typing import Any, Iterable
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response
 
 from ..core.errors import ApiError
+from ..core.timeutil import to_local_iso, utc_now
 from ..core.validation import extract_path_list, extract_points
+from ..db.connection import transaction
 from ..db.repo import (
+    all_picks,
     field_conflicts,
+    field_notes_of,
+    latest_edit_by,
+    latest_field_value,
+    latest_photo,
     match_relation,
     my_team_keys,
     next_own_match,
     payload_of,
+    pick_dict,
+    pick_row,
     team_visible_images,
 )
 from ..db.rows import attachment_dict, match_dict, team_dict
 from .deps import get_ctx, get_db, json_with_etag, require_team
+from .schemas import PickUpdate
 
 router = APIRouter(prefix="/api", tags=["reports"])
 
-OVERVIEW_COLUMNS = ["队号", "队名", "得分均值", "自动球数均值", "能否投大球", "防守评分", "记录数"]
+# 契约 §10.4：16 列，逐字冻结（顺序也是契约的一部分，别改）。
+OVERVIEW_COLUMNS = [
+    "队号",
+    "照片",
+    "底盘类型",
+    "自动稳定",
+    "循环数",
+    "末60s花区",
+    "小球命中率",
+    "大球命中率",
+    "总命中率",
+    "耐撞(1-5)",
+    "防守强度(1-5)",
+    "速度印象(1-5)",
+    "RP贡献",
+    "建议选盟",
+    "近端命中",
+    "远端命中",
+]
 
 # 契约 §5 的列名映射到 forms.json 里的字段 key（字段真相源变了这里会跟着变空，但不会崩）
 SCORE_FIELD = "teleop_score"
-AUTO_BALLS_FIELD = "auto_balls"
 CAN_SHOOT_FIELD = "can_shoot_large"
-DEFENSE_FIELD = "defense_rating"
 # D-119：路径/打点拆进阶段题；旧记录的 paths / tap_points 仍然读，历史图不因改名消失
 PATHS_FIELDS = ("auto_paths", "teleop_paths", "paths")
 TAP_FIELDS = ("pollen_zone_dots", "nectar_zone_dots", "tap_points")
@@ -50,6 +85,25 @@ TACTIC_TAP_LIMIT = 30
 TACTIC_CONFLICTS_LIMIT = 10
 TACTIC_SUMMARIES_LIMIT = 10
 SUMMARY_FIELD = "summary"
+
+# 契约 §10.6：简报里逐场原始数据最多取最近 5 场（按 created_at 倒序）。
+TACTIC_PICKS_LIMIT = 5
+
+# 契约 §10.11：旧 interference_effect（6 档单选）→ interference_score（1–5）。
+INTERFERENCE_LEGACY = {
+    "no_interference": 1,
+    "no_effect": 2,
+    "slight": 3,
+    "heavy": 4,
+    "blocked": 5,
+    "unclear": None,
+}
+
+# 契约 §10.11：旧 0–10 评分 → 1–5（×0.5 四舍五入到 0.5 档）。新记录本来就是 1–5。
+RATING_SCALE_MAX = 5
+
+# D-136：collision_effect 症状 → 耐撞分（越大越耐撞）。没被撞过/看不清/未填不计入。
+COLLISION_SCORES = {"tip_over": 1.0, "drop": 2.0, "yaw": 2.0, "fine": 4.0}
 
 
 def _numbers(
@@ -131,6 +185,300 @@ def _on_field_rows(conn: sqlite3.Connection, team_key: str | None = None) -> lis
     return conn.execute(sql, params).fetchall()
 
 
+# ---------------------------------------------------------------------- v0.2 派生
+def _legacy_rating(value: Any) -> float | None:
+    """契约 §10.11：旧 0–10 评分 ×0.5 并四舍五入到 0.5 档；新记录（≤5）原样。"""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    if number <= RATING_SCALE_MAX:
+        return number
+    return round(number) / 2
+
+
+def _rating_samples(
+    rows: Iterable[sqlite3.Row],
+    field: str,
+    bounds: dict[str, tuple[float | None, float | None]] | None = None,
+) -> tuple[list[float], int]:
+    """1–5 评分样本：先做旧口径映射，再按当前 bounds 剔除越界值。"""
+    values: list[float] = []
+    dropped = 0
+    lo, hi = (bounds or {}).get(field, (None, None))
+    for row in rows:
+        payload = payload_of(row)
+        if field not in payload:
+            continue
+        number = _legacy_rating(payload[field])
+        if number is None:
+            continue
+        if (lo is not None and number < lo) or (hi is not None and number > hi):
+            dropped += 1
+            continue
+        values.append(number)
+    return values, dropped
+
+
+def _interference_samples(rows: Iterable[sqlite3.Row]) -> list[float]:
+    """干扰强度 1–5：新字段优先，旧 interference_effect 按 §10.11 映射。"""
+    values: list[float] = []
+    for row in rows:
+        payload = payload_of(row)
+        score = payload.get("interference_score")
+        if isinstance(score, (int, float)) and not isinstance(score, bool):
+            number = float(score)
+            if 1 <= number <= 5:
+                values.append(number)
+                continue
+        legacy = payload.get("interference_effect")
+        if isinstance(legacy, str):
+            mapped = INTERFERENCE_LEGACY.get(legacy.strip())
+            if mapped is not None:
+                values.append(float(mapped))
+    return values
+
+
+def _auto_stability(rows: list[sqlite3.Row]) -> tuple[float | None, int]:
+    """D-127 / docs/14 §7.3：自动稳定 = round(5 × (0.5×PARK率 + 0.5×自动命中率))。
+
+    - 自动命中率 = Σauto_balls / Σauto_shot_attempts（分母为 0 视为没有）。
+    - 没有 auto_balls 时退化为 ``round(5 × PARK率)``；两者都没有 → ``null``。
+    - 只有命中率没有 PARK 时按同样规则退化为 ``round(5 × 命中率)``，
+      权重按实际有的分量归一（两者都有时就是契约里的 0.5/0.5）。
+    """
+    park_rate, _park_n = _rate(rows, "auto_park")
+
+    balls = 0.0
+    shots = 0.0
+    hit_rows = 0
+    for row in rows:
+        payload = payload_of(row)
+        value = payload.get("auto_balls")
+        attempts = payload.get("auto_shot_attempts")
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        if isinstance(attempts, bool) or not isinstance(attempts, (int, float)):
+            continue
+        balls += float(value)
+        shots += float(attempts)
+        hit_rows += 1
+    hit_rate = (balls / shots) if shots > 0 else None
+
+    components: list[tuple[float, float]] = []
+    if park_rate is not None:
+        components.append((0.5, park_rate))
+    if hit_rate is not None:
+        components.append((0.5, hit_rate))
+    if not components:
+        return None, 0
+    weight = sum(w for w, _ in components)
+    blended = sum(w * v for w, v in components) / weight
+    contributing = 0
+    for row in rows:
+        payload = payload_of(row)
+        if "auto_park" in payload or ("auto_balls" in payload and "auto_shot_attempts" in payload):
+            contributing += 1
+    return float(round(5 * blended)), contributing
+
+
+def _collision_samples(rows: Iterable[sqlite3.Row]) -> tuple[list[float], dict[str, int]]:
+    """D-136：翻车 1 / 掉球或偏航 2 / 被撞但没事 4；其余不计入。
+
+    一行只出一个分（一行里既翻车又没事，按最严重的算）。返回 (样本, 症状计数)。
+    """
+    values: list[float] = []
+    symptoms = {"yaw": 0, "drop": 0, "tip_over": 0}
+    for row in rows:
+        payload = payload_of(row)
+        effects = payload.get("collision_effect")
+        if isinstance(effects, str):
+            effects = [effects]
+        if not isinstance(effects, list):
+            continue
+        picked: float | None = None
+        for item in effects:
+            if not isinstance(item, str):
+                continue
+            key = item.strip()
+            if key in symptoms:
+                symptoms[key] += 1
+            score = COLLISION_SCORES.get(key)
+            if score is None:
+                continue
+            if picked is None or score < picked:
+                picked = score
+        if picked is not None:
+            values.append(picked)
+    return values, symptoms
+
+
+def _last60(rows: list[sqlite3.Row]) -> tuple[bool, float | None, int]:
+    """D-130：末 60s 花区 = score_focus == "flower"（布尔 + 比例 + 样本数）。"""
+    flags: list[float] = []
+    for row in rows:
+        value = payload_of(row).get("score_focus")
+        if isinstance(value, str) and value.strip():
+            flags.append(1.0 if value.strip() == "flower" else 0.0)
+    if not flags:
+        return False, None, 0
+    return any(flag == 1.0 for flag in flags), fmean(flags), len(flags)
+
+
+def _derived(rows: list[sqlite3.Row], bounds: dict[str, tuple[float | None, float | None]]) -> dict[str, Any]:
+    """契约 §10.4/§10.5 新增的全部派生指标（总览与单队页共用同一份口径）。"""
+    stability, stability_n = _auto_stability(rows)
+    cycles, _ = _numbers(rows, "teleop_cycles", bounds)
+    pollen, _ = _numbers(rows, "pollen_accuracy", bounds)
+    nectar, _ = _numbers(rows, "nectar_accuracy", bounds)
+    total, _ = _numbers(rows, "total_accuracy", bounds)
+    collision, _symptoms = _collision_samples(rows)
+    defense, _ = _rating_samples(rows, "defense_rating", bounds)
+    speed, _ = _rating_samples(rows, "speed_rating", bounds)
+    interference = _interference_samples(rows)
+    flower, flower_rate, flower_n = _last60(rows)
+    return {
+        "auto_stability": stability,
+        "auto_stability_n": stability_n,
+        "avg_teleop_cycles": _round(_mean(cycles)),
+        "avg_teleop_cycles_n": len(cycles),
+        "last60_flower": flower,
+        "last60_flower_rate": _round(flower_rate, 3),
+        "last60_flower_n": flower_n,
+        "avg_pollen_accuracy": _round(_mean(pollen)),
+        "avg_pollen_accuracy_n": len(pollen),
+        "avg_nectar_accuracy": _round(_mean(nectar)),
+        "avg_nectar_accuracy_n": len(nectar),
+        "avg_total_accuracy": _round(_mean(total)),
+        "avg_total_accuracy_n": len(total),
+        "collision_score": _round(_mean(collision), 1),
+        "collision_score_n": len(collision),
+        "defense_score": _round(_mean(defense), 2),
+        "defense_score_n": len(defense),
+        "speed_score": _round(_mean(speed), 2),
+        "speed_score_n": len(speed),
+        "interference_score": _round(_mean(interference), 2),
+        "interference_score_n": len(interference),
+        # D-131 / 契约 §10.4：RP 还没接官网，恒 null；近端/远端命中口径未定，恒 null + n=0。
+        "rp_estimate": None,
+        "avg_near_accuracy": None,
+        "avg_near_accuracy_n": 0,
+        "avg_far_accuracy": None,
+        "avg_far_accuracy_n": 0,
+    }
+
+
+def _category(team_row: sqlite3.Row) -> str:
+    """契约 §10.4：由 is_ally / is_rival 推出；两者都是 false → "unknown"。"""
+    if int(team_row["is_ally"] or 0):
+        return "ally"
+    if int(team_row["is_rival"] or 0):
+        return "rival"
+    return "unknown"
+
+
+def _match_order_map(conn: sqlite3.Connection) -> dict[str, str]:
+    """docs/14 §7.4：match_order = 该队第一次出场那场的时间（无出场则不在此表里）。"""
+    order: dict[str, str] = {}
+    for row in conn.execute(
+        "SELECT scheduled_at, red_1, red_2, blue_1, blue_2 FROM event_match"
+    ).fetchall():
+        stamp = row["scheduled_at"] or ""
+        if not stamp:
+            continue
+        for slot in ("red_1", "red_2", "blue_1", "blue_2"):
+            key = row[slot]
+            if not key:
+                continue
+            current = order.get(key)
+            if current is None or stamp < current:
+                order[key] = stamp
+    return order
+
+
+def _sort_rows(rows: list[dict[str, Any]], order: dict[str, str]) -> list[dict[str, Any]]:
+    """有出场按时间升序；没出场的排最后，同档按队号升序（docs/14 §7.4）。"""
+    return sorted(
+        rows,
+        key=lambda item: (
+            order.get(item["team_key"]) is None,
+            order.get(item["team_key"]) or "",
+            item["team_key"],
+        ),
+    )
+
+
+def _drivetrain(conn: sqlite3.Connection, team_key: str) -> str | None:
+    """D-135 / 契约 §10.4：最新 off_field 的 drivetrain，没有档案才回落到 on_field。"""
+    value, _ = latest_field_value(conn, team_key, "off_field", "drivetrain")
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    value, _ = latest_field_value(conn, team_key, "on_field", "drivetrain")
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def _photo(conn: sqlite3.Connection, team_key: str) -> dict[str, Any] | None:
+    """D-135：照片列取最新 off_field 首图，没有就取最新 on_field 首图。"""
+    row = latest_photo(conn, team_key)
+    if row is None:
+        return None
+    return {"rel_path": row["rel_path"], "thumb_rel_path": row["thumb_rel_path"]}
+
+
+# ---------------------------------------------------------------------- 总览
+@router.get("/report/overview")
+def overview(
+    request: Request,
+    category: str = Query(default="all", description="ally | rival | all（缺省 all）"),
+    match_label: str | None = Query(default=None, description="只看某一场的答卷"),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> Response:
+    if category not in ("ally", "rival", "all"):
+        raise ApiError(400, "VALIDATION_ERROR", "category 只能是 ally / rival / all", "category")
+    bounds = _bounds_of(get_ctx(request).config, "on_field")
+    teams = conn.execute("SELECT * FROM team ORDER BY team_key").fetchall()
+    picks = all_picks(conn)
+    order = _match_order_map(conn)
+
+    grouped: dict[str, list[sqlite3.Row]] = {}
+    for row in _on_field_rows(conn):
+        if match_label and row["match_label"] != match_label:
+            continue
+        grouped.setdefault(row["team_key"], []).append(row)
+
+    rows: list[dict[str, Any]] = []
+    for team_row in teams:
+        team_key = team_row["team_key"]
+        if category != "all" and _category(team_row) != category:
+            continue
+        team_rows = grouped.get(team_key, [])
+        stats = _stats(team_rows, bounds)
+        derived = _derived(team_rows, bounds)
+        rows.append(
+            {
+                "team_key": team_key,
+                "team_name": team_row["team_name"],
+                "category": _category(team_row),
+                "match_order": order.get(team_key),
+                "photo": _photo(conn, team_key),
+                "drivetrain": _drivetrain(conn, team_key),
+                **derived,
+                "pick": picks.get(team_key),
+                # 这三项保留在行里（不是列）：抽屉里要用来解释「记录数」与「得分均值」
+                "record_count": stats["record_count"],
+                "avg_score": stats["avg_score"],
+                "can_shoot_large": stats["can_shoot_large"],
+            }
+        )
+    payload = {
+        "generated_at": to_local_iso(utc_now()),
+        "columns": OVERVIEW_COLUMNS,
+        "rows": _sort_rows(rows, order),
+    }
+    return json_with_etag(request, payload)
+
+
 def _drop_out_of_range_conflicts(
     conflicts: list[dict[str, Any]],
     bounds: dict[str, tuple[float | None, float | None]] | None,
@@ -171,16 +519,16 @@ def _drop_out_of_range_conflicts(
     return kept, dropped
 
 
-def _stats(rows: list[sqlite3.Row], bounds: dict[str, tuple[float | None, float | None]] | None = None) -> dict[str, Any]:
+def _stats(
+    rows: list[sqlite3.Row], bounds: dict[str, tuple[float | None, float | None]] | None = None
+) -> dict[str, Any]:
+    """旧口径统计（保留给简报的 deprecated 字段与总览的 avg_score/record_count）。"""
     scores, dropped_scores = _numbers(rows, SCORE_FIELD, bounds)
-    auto, _ = _numbers(rows, AUTO_BALLS_FIELD, bounds)
-    defense, _ = _numbers(rows, DEFENSE_FIELD, bounds)
+    defense, _ = _rating_samples(rows, "defense_rating", bounds)
     large_rate, large_n = _rate(rows, CAN_SHOOT_FIELD)
     return {
         "avg_score": _round(_mean(scores)),
         "avg_score_n": len(scores),
-        "avg_auto_balls": _round(_mean(auto)),
-        "avg_auto_balls_n": len(auto),
         "can_shoot_large": _round(large_rate, 3),
         "can_shoot_large_sample_n": large_n,
         "avg_defense": _round(_mean(defense)),
@@ -189,38 +537,6 @@ def _stats(rows: list[sqlite3.Row], bounds: dict[str, tuple[float | None, float 
         # 被排除的越界样本数：看板要能解释「为什么 n 比记录数少」
         "excluded_score_n": dropped_scores,
     }
-
-
-# ---------------------------------------------------------------------- 总览
-@router.get("/report/overview")
-def overview(request: Request, conn: sqlite3.Connection = Depends(get_db)) -> Response:
-    bounds = _bounds_of(get_ctx(request).config, "on_field")
-    teams = conn.execute("SELECT * FROM team ORDER BY team_key").fetchall()
-    grouped: dict[str, list[sqlite3.Row]] = {}
-    for row in _on_field_rows(conn):
-        grouped.setdefault(row["team_key"], []).append(row)
-
-    rows = []
-    for team_row in teams:
-        stats = _stats(grouped.get(team_row["team_key"], []), bounds)
-        rows.append(
-            {
-                "team_key": team_row["team_key"],
-                "team_name": team_row["team_name"],
-                "avg_score": stats["avg_score"],
-                "avg_auto_balls": stats["avg_auto_balls"],
-                "can_shoot_large": stats["can_shoot_large"],
-                "avg_defense": stats["avg_defense"],
-                "record_count": stats["record_count"],
-                # 附加样本数：看板能区分「没人看过」和「看过 3 场」
-                "avg_score_n": stats["avg_score_n"],
-                "avg_auto_balls_n": stats["avg_auto_balls_n"],
-                "can_shoot_large_sample_n": stats["can_shoot_large_sample_n"],
-                "avg_defense_n": stats["avg_defense_n"],
-            }
-        )
-    payload = {"columns": OVERVIEW_COLUMNS, "rows": rows}
-    return json_with_etag(request, payload)
 
 
 # ---------------------------------------------------------------------- 单队情报
@@ -241,14 +557,16 @@ def team_report(
         (key,),
     ).fetchone()
     profile: dict[str, Any] = {}
+    profile_notes: dict[str, Any] = {}
     profile_id = None
     profile_edited_by = None
     profile_updated_at = None
     if profile_row is not None:
-        from ..core.timeutil import to_local_iso
-        from ..db.repo import latest_edit_by
-
         profile = payload_of(profile_row)
+        # 契约 §10.5：profile 增 field_notes（取自最新 off_field）。
+        # 前端同时读 ``profile.field_notes`` 与冗余的顶层 ``profile_field_notes``，两处都给。
+        profile_notes = field_notes_of(profile_row)
+        profile["field_notes"] = profile_notes
         profile_id = int(profile_row["id"])
         profile_edited_by = latest_edit_by(conn, profile_id) or profile_row["submitter"]
         profile_updated_at = to_local_iso(profile_row["updated_at"])
@@ -286,6 +604,9 @@ def team_report(
                         {"points": points, "response_id": row["id"], "submitter": row["submitter"]}
                     )
         latest = max(rows, key=lambda r: (r["created_at"], r["id"]))
+        notes: dict[str, Any] = {}
+        for row in sorted(rows, key=lambda r: (r["created_at"], r["id"])):
+            notes.update(field_notes_of(row))
         matches.append(
             {
                 "match_label": label,
@@ -293,6 +614,8 @@ def team_report(
                 "record_id": int(latest["id"]),
                 "avg_score": _round(_mean(scores)),
                 "paths": paths,
+                # 契约 §10.5：每场带 field_notes（无则 {}）
+                "field_notes": notes,
             }
         )
     matches.sort(
@@ -305,6 +628,7 @@ def team_report(
 
     all_rows = _on_field_rows(conn, key)
     stats = _stats(all_rows, bounds)
+    derived = _derived(all_rows, bounds)
     superseded_count = int(
         conn.execute(
             "SELECT count(*) FROM raw_response WHERE team_key = ? AND form_type = 'on_field' AND is_superseded = 1",
@@ -316,6 +640,7 @@ def team_report(
         "images": [item["rel_path"] for item in image_items],
         "image_items": image_items,
         "profile": profile,
+        "profile_field_notes": profile_notes,
         "profile_id": profile_id,
         "profile_updated_at": profile_updated_at,
         "profile_edited_by": profile_edited_by,
@@ -327,20 +652,89 @@ def team_report(
             "can_shoot_large_rate": stats["can_shoot_large"],
             "can_shoot_large_sample_n": stats["can_shoot_large_sample_n"],
             "superseded_count": superseded_count,
+            **derived,
+            "pick": pick_dict(_pick_row(conn, key)),
         },
     }
     return payload
 
 
+def _pick_row(conn: sqlite3.Connection, team_key: str) -> sqlite3.Row | None:
+    return pick_row(conn, team_key)
+
+
 # ---------------------------------------------------------------------- 战术板
+def _tap_list(value: Any) -> list[dict[str, Any]]:
+    """契约 §10.6：``*_zone_dots`` / ``defense_points`` 一律出成**数组** ``[{"points":[...]}]``。
+
+    库里历史形状是单个对象 ``{"points":[...]}``（v0.1 题型），读取侧归一化成单元素数组；
+    库内容不动（docs/03 §10.11 只读映射，不回写）。空/坏数据 → ``[]``。
+    """
+    points = extract_points(value)
+    return [{"points": points}] if points else []
+
+
+def _tap_list_of(value: Any) -> list[dict[str, Any]]:
+    """把已合并的点集 ``[[x,y],...]`` 包成契约数组形状。"""
+    return [{"points": value}] if value else []
+
+
+def _picks_of(rows: list[sqlite3.Row]) -> list[dict[str, Any]]:
+    """契约 §10.6：最近 5 场逐场原始几何（不聚合），按 created_at 倒序。"""
+    recent = sorted(rows, key=lambda r: (r["created_at"], r["id"]), reverse=True)[:TACTIC_PICKS_LIMIT]
+    picks: list[dict[str, Any]] = []
+    for row in recent:
+        payload = payload_of(row)
+        picks.append(
+            {
+                "response_id": int(row["id"]),
+                "match_label": row["match_label"],
+                "created_at": to_local_iso(row["created_at"]),
+                # docs/03 §10.11：auto_path_id 已从表单删除，历史 payload 里的值只作路线标签读出。
+                "auto_path_id": payload.get("auto_path_id"),
+                "auto_paths": [{"points": points} for points in extract_path_list(payload.get("auto_paths"))],
+                "teleop_paths": [
+                    {"points": points} for points in extract_path_list(payload.get("teleop_paths"))
+                ],
+                # 契约 §10.6 示例是数组；历史对象形状由 _tap_list 归一化。
+                "pollen_zone_dots": _tap_list(payload.get("pollen_zone_dots")),
+                "nectar_zone_dots": _tap_list(payload.get("nectar_zone_dots")),
+                "defense_points": _tap_list(payload.get("defense_points")),
+                "collision_effect": payload.get("collision_effect") or [],
+                "teleop_cycles": payload.get("teleop_cycles"),
+            }
+        )
+    return picks
+
+
+def _merge_points(rows: list[sqlite3.Row], fields: Iterable[str], limit: int = TACTIC_TAP_LIMIT) -> list[list[float]]:
+    """把若干 tap_dots 字段的点合并成一张图（按点指纹去重）。"""
+    merged: list[list[float]] = []
+    seen: set[str] = set()
+    for row in rows:
+        payload = payload_of(row)
+        for field_key in fields:
+            for point in extract_points(payload.get(field_key)):
+                fingerprint = json.dumps(point, sort_keys=True, ensure_ascii=False)
+                if fingerprint in seen:
+                    continue
+                seen.add(fingerprint)
+                if len(merged) < limit:
+                    merged.append(point)
+    return merged
+
+
 def _opponent_payload(
     conn: sqlite3.Connection,
     team_key: str,
     bounds: dict[str, tuple[float | None, float | None]] | None = None,
+    *,
+    is_ally: bool = False,
 ) -> dict[str, Any]:
     team_row = conn.execute("SELECT * FROM team WHERE team_key = ?", (team_key,)).fetchone()
     rows = _on_field_rows(conn, team_key)
     stats = _stats(rows, bounds)
+    derived = _derived(rows, bounds)
     image_items = [attachment_dict(row) for row in team_visible_images(conn, team_key, limit=6)]
 
     paths: list[dict[str, Any]] = []
@@ -412,8 +806,8 @@ def _opponent_payload(
     # 均值早已按 bounds 剔除，矛盾块却原样列出，于是同一页出现「标签写 0–3、票数写 7」，
     # 队员会以为表格或字段说明错了。这里先整条丢弃并计数、再截断，交由前端注明余量。
     real = [item for item in raw_conflicts if not item.get("merged")]
-    merged = [item for item in raw_conflicts if item.get("merged")]
-    ordered_conflicts, out_of_range_conflicts = _drop_out_of_range_conflicts(real + merged, bounds)
+    merged_items = [item for item in raw_conflicts if item.get("merged")]
+    ordered_conflicts, out_of_range_conflicts = _drop_out_of_range_conflicts(real + merged_items, bounds)
     conflicts_total = len(ordered_conflicts)
     conflicts = [
         {
@@ -424,11 +818,39 @@ def _opponent_payload(
         }
         for item in ordered_conflicts[:TACTIC_CONFLICTS_LIMIT]
     ]
+
+    # 契约 §10.6：最近 5 场的 flower_owned 比例 + 耐撞症状计数。
+    recent = sorted(rows, key=lambda r: (r["created_at"], r["id"]), reverse=True)[:TACTIC_PICKS_LIMIT]
+    flower_rate, flower_n = _rate(recent, "flower_owned")
+    _collision_values, symptoms = _collision_samples(rows)
+
+    # 契约 §10.6：notes.summary = 最近一场 summary 原文；field_notes = 这些场次并集（同 key 取最新）。
+    notes_union: dict[str, Any] = {}
+    latest_summary = None
+    for row in sorted(rows, key=lambda r: (r["created_at"], r["id"])):
+        notes_union.update(field_notes_of(row))
+        text = payload_of(row).get(SUMMARY_FIELD)
+        if isinstance(text, str) and text.strip():
+            latest_summary = text.strip()
+
+    profile_row = conn.execute(
+        """
+        SELECT * FROM raw_response
+        WHERE team_key = ? AND form_type = 'off_field' AND is_superseded = 0
+        ORDER BY created_at DESC, id DESC LIMIT 1
+        """,
+        (team_key,),
+    ).fetchone()
+
     return {
         "team_key": team_key,
         "team_name": team_row["team_name"] if team_row else None,
+        "is_ally": is_ally,
         "images": [item["rel_path"] for item in image_items],
         "image_items": image_items,
+        # 契约 §10.6 示例里的名字；与 image_items 同值（前端迁移期两边都在读）。
+        "photos": image_items,
+        # 旧键保留（契约 §10.6 标 deprecated），前端迁移期还要读
         "capabilities": {
             "avg_score": stats["avg_score"],
             "avg_score_n": stats["avg_score_n"],
@@ -454,15 +876,52 @@ def _opponent_payload(
         "tap_points_total": tap_points_total,
         "conflicts_total": conflicts_total,
         "summaries_total": len(summary_buckets),
-        "profile": payload_of(conn.execute(
-            """
-            SELECT * FROM raw_response
-            WHERE team_key = ? AND form_type = 'off_field' AND is_superseded = 0
-            ORDER BY created_at DESC, id DESC LIMIT 1
-            """,
-            (team_key,),
-        ).fetchone() or {"payload": "{}"}),
+        "profile": payload_of(profile_row) if profile_row is not None else {},
+        # ---- v0.2 新增（契约 §10.6）----
+        "picks": _picks_of(rows),
+        "flower_rate": _round(flower_rate, 3),
+        "flower_n": flower_n,
+        "collision_score": derived["collision_score"],
+        "collision_symptoms": symptoms,
+        # 契约 §10.6：tap_dots 一律数组形状（[{"points":[...]}]），空则 []。
+        "defense_points": _tap_list_of(_merge_points(rows, ("defense_points",))),
+        "hot_zones": {
+            "pollen": _tap_list_of(_merge_points(rows, ("pollen_zone_dots",))),
+            "nectar": _tap_list_of(_merge_points(rows, ("nectar_zone_dots",))),
+        },
+        # D-141：自动路线标注发射点还没做，恒空数组（TODO(自动路线标注发射点)）。
+        "auto_launch_zones": [],
+        "teleop_paths": [{"points": points} for points in extract_path_list_all(rows, "teleop_paths")],
+        # D-142：自动路径只给队友；对手恒空（别把对手的自动路线白送出去）。
+        "auto_paths": (
+            [{"points": points} for points in extract_path_list_all(rows, "auto_paths")] if is_ally else []
+        ),
+        "notes": {"summary": latest_summary, "field_notes": notes_union},
+        "defense_score": derived["defense_score"],
+        "speed_score": derived["speed_score"],
+        "interference_score": derived["interference_score"],
+        "auto_stability": derived["auto_stability"],
+        "avg_teleop_cycles": derived["avg_teleop_cycles"],
+        "last60_flower_rate": derived["last60_flower_rate"],
+        "record_count": stats["record_count"],
+        "photo": _photo(conn, team_key),
+        "drivetrain": _drivetrain(conn, team_key),
+        "pick": pick_dict(_pick_row(conn, team_key)),
     }
+
+
+def extract_path_list_all(rows: list[sqlite3.Row], field_key: str) -> list[list[list[float]]]:
+    """把多份记录里某个路径字段的所有路径摊平（简报要「所有见过的路线」）。"""
+    collected: list[list[list[float]]] = []
+    seen: set[str] = set()
+    for row in rows:
+        for points in extract_path_list(payload_of(row).get(field_key)):
+            fingerprint = json.dumps(points, sort_keys=True, ensure_ascii=False)
+            if fingerprint in seen:
+                continue
+            seen.add(fingerprint)
+            collected.append(points)
+    return collected
 
 
 @router.get("/report/tactic")
@@ -506,5 +965,67 @@ def tactic_report(
             "relation": relation,
         },
         "opponents": [_opponent_payload(conn, key, bounds) for key in opponent_keys],
-        "allies": [_opponent_payload(conn, key, bounds) for key in ally_keys],
+        "allies": [_opponent_payload(conn, key, bounds, is_ally=True) for key in ally_keys],
     }
+
+
+# ---------------------------------------------------------------------- 建议选盟
+PICK_STATUSES = ("candidate", "picked", "excluded")
+PICK_NOTE_MAX_LENGTH = 500
+
+
+@router.put("/report/pick/{team_key}")
+def update_pick(
+    team_key: str,
+    body: PickUpdate,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict[str, Any]:
+    """契约 §10.7：人工「建议选盟」标记。幂等 upsert；三键全空 = 清除该行。"""
+    row = conn.execute("SELECT team_key FROM team WHERE team_key = ?", (team_key,)).fetchone()
+    if row is None:
+        raise ApiError(404, "team_not_found", f"队号 {team_key} 不在队伍库里", "team_key")
+    key = row["team_key"]
+
+    status = body.status
+    if status is not None:
+        status = status.strip() or None
+    if status is not None and status not in PICK_STATUSES:
+        raise ApiError(
+            400,
+            "invalid_status",
+            f"status 只能是 {' / '.join(PICK_STATUSES)} 或 null（收到 {body.status!r}）",
+            "status",
+        )
+    stars = body.stars
+    if stars is not None and (isinstance(stars, bool) or not isinstance(stars, int) or not 1 <= stars <= 5):
+        raise ApiError(400, "invalid_stars", f"stars 只能是 1–5 的整数或 null（收到 {body.stars!r}）", "stars")
+    note = body.note
+    if note is not None:
+        note = note.strip() or None
+    if note is not None and len(note) > PICK_NOTE_MAX_LENGTH:
+        raise ApiError(
+            400,
+            "note_too_long",
+            f"note 最多 {PICK_NOTE_MAX_LENGTH} 字（收到 {len(note)} 字）",
+            "note",
+        )
+    updated_by = (body.updated_by or "").strip() or None
+
+    with transaction(conn):
+        if status is None and stars is None and note is None:
+            conn.execute("DELETE FROM team_pick WHERE team_key = ?", (key,))
+            return {"team_key": key, "pick": None}
+        conn.execute(
+            """
+            INSERT INTO team_pick (team_key, status, stars, note, updated_by, updated_at)
+            VALUES (?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+            ON CONFLICT(team_key) DO UPDATE SET
+                status = excluded.status,
+                stars = excluded.stars,
+                note = excluded.note,
+                updated_by = excluded.updated_by,
+                updated_at = excluded.updated_at
+            """,
+            (key, status, stars, note, updated_by),
+        )
+    return {"team_key": key, "pick": pick_dict(_pick_row(conn, key))}

@@ -17,15 +17,16 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from ..core.config_store import FORM_TYPES
+from ..core.config_store import FORM_TYPES, SUBMIT_FORM_TYPES
 from ..core.errors import ApiError
 from ..core.logging_setup import log_event
 from ..core.timeutil import to_local_iso, utc_now
-from ..core.validation import shallow_merge, validate_payload
+from ..core.validation import shallow_merge, validate_field_notes, validate_payload
 from ..db.connection import transaction
 from ..db.repo import (
     edit_counts,
     field_conflicts,
+    field_notes_of,
     latest_edit_by,
     payload_of,
     supersede_responses,
@@ -37,6 +38,9 @@ from .schemas import RefillRequest, ResponseCreate, ResponsePatch
 router = APIRouter(prefix="/api", tags=["responses"])
 
 READ_MODES = {"current_profile", "latest_per_submitter", "all_records"}
+
+# 契约 §10.2 / D-129：自动 + 手动 HIVE TIP 合计上限，超出只标黄不拒绝。
+TIPS_SUM_LIMIT = 20
 
 
 # ---------------------------------------------------------------------- 公共小工具
@@ -62,6 +66,8 @@ def _record_edits(
     old: dict[str, Any],
     merged: dict[str, Any],
     changed: list[str],
+    *,
+    prefix: str = "",
 ) -> None:
     for key in changed:
         conn.execute(
@@ -69,8 +75,41 @@ def _record_edits(
             INSERT INTO edit_log (response_id, edited_by, edited_at, field_key, old_value, new_value)
             VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (response_id, edited_by, edited_at, key, _json_or_none(old.get(key)), _json_or_none(merged.get(key))),
+            (
+                response_id,
+                edited_by,
+                edited_at,
+                f"{prefix}{key}",
+                _json_or_none(old.get(key)),
+                _json_or_none(merged.get(key)),
+            ),
         )
+
+
+def _merge_field_notes(
+    conn: sqlite3.Connection,
+    response_id: int,
+    edited_by: str,
+    edited_at: str,
+    old_notes: dict[str, Any],
+    incoming: dict[str, Any],
+) -> tuple[dict[str, Any], list[str]]:
+    """契约 §10.3：field_notes 整对象浅合并；edit_log 记 ``field_notes.<key>``。"""
+    if not incoming:
+        return old_notes, []
+    merged, changed = shallow_merge(old_notes, incoming)
+    _record_edits(conn, response_id, edited_by, edited_at, old_notes, merged, changed, prefix="field_notes.")
+    return merged, changed
+
+
+def _tips_flag(clean: dict[str, Any]) -> list[str]:
+    """契约 §10.2 / D-129：自动 + 手动 HIVE TIP 合计 >20 只标黄，不拦提交。"""
+    auto = clean.get("auto_tips")
+    teleop = clean.get("teleop_tips")
+    if isinstance(auto, (int, float)) and isinstance(teleop, (int, float)):
+        if auto + teleop > TIPS_SUM_LIMIT:
+            return ["tips_sum_over_20"]
+    return []
 
 
 def get_response_or_404(conn: sqlite3.Connection, response_id: int) -> sqlite3.Row:
@@ -142,9 +181,15 @@ def create_response(
 ) -> dict[str, Any]:
     ctx = get_ctx(request)
     form_type = (body.form_type or "").strip()
-    if form_type not in FORM_TYPES:
+    # 契约 §10.1 / D-124：v0.2 起只接受 on_field / off_field；direct 已下线，
+    # 提交它返回 400 unknown_form_type（历史 direct 行仍可读）。
+    if form_type not in SUBMIT_FORM_TYPES:
         raise ApiError(
-            400, "FORM_TYPE_INVALID", f"form_type 只能是 {' / '.join(FORM_TYPES)}（收到 {form_type!r}）", "form_type"
+            400,
+            "unknown_form_type",
+            f"form_type 只能是 {' / '.join(SUBMIT_FORM_TYPES)}（收到 {form_type!r}）；"
+            "direct 测试表单已在 v0.2 下线，历史记录仍可在报告里查看",
+            "form_type",
         )
     team_key = require_team(conn, body.team_key)["team_key"]
     submitter = (body.submitter or "").strip()
@@ -164,6 +209,9 @@ def create_response(
             "现场记录不能提交空 payload：至少勾选/填写一个字段（未观察的字段请不要出现在 payload 里）",
             "payload",
         )
+    notes = validate_field_notes(ctx.config, form_type, body.field_notes)
+    notes = {key: value for key, value in notes.items() if value is not None}
+    flags = flags + _tips_flag(clean)
 
     pending_media = 1 if (body.expect_images or body.pending_media) else 0
     client_ip, user_agent = _client_meta(request)
@@ -183,16 +231,22 @@ def create_response(
                 old = payload_of(existing)
                 merged, changed = shallow_merge(old, clean)
                 _record_edits(conn, existing["id"], submitter, now, old, merged, changed)
+                old_notes = field_notes_of(existing)
+                merged_notes, notes_changed = _merge_field_notes(
+                    conn, existing["id"], submitter, now, old_notes, notes
+                )
+                reason = _merge_flag_reason(existing["flag_reason"], flags)
                 conn.execute(
                     """
                     UPDATE raw_response
-                    SET payload = ?, flag_reason = ?, flagged = ?, pending_media = ?, updated_at = ?
+                    SET payload = ?, field_notes = ?, flag_reason = ?, flagged = ?, pending_media = ?, updated_at = ?
                     WHERE id = ?
                     """,
                     (
                         json.dumps(merged, ensure_ascii=False, sort_keys=True),
-                        _merge_flag_reason(existing["flag_reason"], flags),
-                        1 if _merge_flag_reason(existing["flag_reason"], flags) else 0,
+                        _json_or_none(merged_notes or None),
+                        reason,
+                        1 if reason else 0,
                         max(int(existing["pending_media"]), pending_media),
                         now,
                         existing["id"],
@@ -216,14 +270,17 @@ def create_response(
                     "pending_media": bool(max(int(existing["pending_media"]), pending_media)),
                     "superseded_ids": [],
                     "updated_fields": changed,
+                    "flagged": bool(reason),
+                    "flag_reason": reason,
+                    "updated_field_notes": notes_changed,
                 }
 
         cursor = conn.execute(
             """
             INSERT INTO raw_response
-                (form_type, team_key, match_label, submitter, payload, pending_media,
+                (form_type, team_key, match_label, submitter, payload, field_notes, pending_media,
                  flagged, flag_reason, client_ip, user_agent, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 form_type,
@@ -231,6 +288,7 @@ def create_response(
                 match_label,
                 submitter,
                 json.dumps(clean, ensure_ascii=False, sort_keys=True),
+                _json_or_none(notes or None),
                 pending_media,
                 1 if flags else 0,
                 _merge_flag_reason(None, flags),
@@ -242,7 +300,7 @@ def create_response(
         )
         new_id = int(cursor.lastrowid)
         superseded: list[int] = []
-        if form_type in ("on_field", "direct"):
+        if form_type == "on_field":
             superseded = supersede_responses(
                 conn,
                 team_key=team_key,
@@ -252,6 +310,7 @@ def create_response(
                 keep_id=new_id,
             )
 
+    reason = _merge_flag_reason(None, flags)
     _log_payload(
         "response_create",
         id=new_id,
@@ -260,7 +319,7 @@ def create_response(
         match_label=match_label,
         submitter=submitter,
         flagged=bool(flags),
-        flag_reason=_merge_flag_reason(None, flags),
+        flag_reason=reason,
         superseded_ids=superseded,
         payload=clean,
     )
@@ -273,6 +332,9 @@ def create_response(
         "pending_media": bool(pending_media),
         "superseded_ids": superseded,
         "updated_fields": sorted(clean),
+        "flagged": bool(flags),
+        "flag_reason": reason,
+        "updated_field_notes": sorted(notes),
     }
 
 
@@ -457,7 +519,8 @@ def patch_response(
     row = get_response_or_404(conn, response_id)  # 存在性检查 + 拿 form_type 做校验
     form_type = row["form_type"]
     clean, flags = validate_payload(ctx.config, form_type, body.payload, partial=True)
-    if not clean:
+    incoming_notes = validate_field_notes(ctx.config, form_type, body.field_notes, partial=True)
+    if not clean and not incoming_notes:
         raise ApiError(
             400,
             "VALIDATION_ERROR",
@@ -473,11 +536,26 @@ def patch_response(
         current = get_response_or_404(conn, response_id)
         old = payload_of(current)
         merged, changed = shallow_merge(old, clean)
-        reason = _merge_flag_reason(current["flag_reason"], flags)
+        old_notes = field_notes_of(current)
+        merged_notes, notes_changed = _merge_field_notes(
+            conn, response_id, edited_by, now, old_notes, incoming_notes
+        )
+        reason = _merge_flag_reason(current["flag_reason"], flags + _tips_flag(merged))
         _record_edits(conn, response_id, edited_by, now, old, merged, changed)
         conn.execute(
-            "UPDATE raw_response SET payload = ?, flag_reason = ?, flagged = ?, updated_at = ? WHERE id = ?",
-            (json.dumps(merged, ensure_ascii=False, sort_keys=True), reason, 1 if reason else 0, now, response_id),
+            """
+            UPDATE raw_response
+            SET payload = ?, field_notes = ?, flag_reason = ?, flagged = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                json.dumps(merged, ensure_ascii=False, sort_keys=True),
+                _json_or_none(merged_notes or None),
+                reason,
+                1 if reason else 0,
+                now,
+                response_id,
+            ),
         )
 
     _log_payload(
@@ -494,6 +572,9 @@ def patch_response(
         "updated": changed,
         "edited_at": to_local_iso(now),
         "changed_fields": sorted(changed),
+        "updated_field_notes": notes_changed,
+        "flagged": bool(reason),
+        "flag_reason": reason,
     }
 
 
@@ -508,7 +589,8 @@ def refill_response(
     """D-069 / D-074：按 form_type 分流。
 
     - ``off_field`` → ``mode=edit``：改的是同一份档案（同一行 id）。
-    - ``on_field`` / ``direct`` → ``mode=new``：新开一条流水，同提交者旧行作废。
+    - ``on_field`` → ``mode=new``：新开一条流水，同提交者旧行作废。
+    - 历史 ``direct`` 行（v0.2 已下线）仍按流水语义 refill，保证老数据能救。
     """
     ctx = get_ctx(request)
     row = get_response_or_404(conn, response_id)  # 存在性检查 + 拿 form_type 分流
@@ -522,16 +604,29 @@ def refill_response(
             current = get_response_or_404(conn, response_id)
             submitter = ((body.submitter if body else None) or current["submitter"]).strip() or current["submitter"]
             old = payload_of(current)
+            old_notes = field_notes_of(current)
             flags: list[str] = []
             merged = old
             changed: list[str] = []
+            notes_changed: list[str] = []
             if override:
                 clean, flags = validate_payload(ctx.config, form_type, override, partial=True)
                 merged, changed = shallow_merge(old, clean)
+            incoming_notes = validate_field_notes(
+                ctx.config, form_type, (body.field_notes if body else None), partial=True
+            )
+            merged_notes, notes_changed = _merge_field_notes(
+                conn, response_id, submitter, now, old_notes, incoming_notes
+            )
             _record_edits(conn, response_id, submitter, now, old, merged, changed)
             conn.execute(
-                "UPDATE raw_response SET payload = ?, updated_at = ? WHERE id = ?",
-                (json.dumps(merged, ensure_ascii=False, sort_keys=True), now, response_id),
+                "UPDATE raw_response SET payload = ?, field_notes = ?, updated_at = ? WHERE id = ?",
+                (
+                    json.dumps(merged, ensure_ascii=False, sort_keys=True),
+                    _json_or_none(merged_notes or None),
+                    now,
+                    response_id,
+                ),
             )
 
         _log_payload(
@@ -547,7 +642,9 @@ def refill_response(
             "mode": "edit",
             "form_type": form_type,
             "payload": merged,
+            "field_notes": merged_notes,
             "updated": changed,
+            "updated_field_notes": notes_changed,
             "updated_at": to_local_iso(now),
         }
 
@@ -556,17 +653,22 @@ def refill_response(
         current = get_response_or_404(conn, response_id)
         submitter = ((body.submitter if body else None) or current["submitter"]).strip() or current["submitter"]
         old = payload_of(current)
+        old_notes = field_notes_of(current)
         flags = []
         merged = old
         if override:
             clean, flags = validate_payload(ctx.config, form_type, override, partial=True)
             merged, _changed = shallow_merge(old, clean)
+        incoming_notes = validate_field_notes(
+            ctx.config, form_type, (body.field_notes if body else None), partial=True
+        )
+        merged_notes, _notes_changed = shallow_merge(old_notes, incoming_notes)
         cursor = conn.execute(
             """
             INSERT INTO raw_response
-                (form_type, team_key, match_label, submitter, payload, pending_media,
+                (form_type, team_key, match_label, submitter, payload, field_notes, pending_media,
                  flagged, flag_reason, client_ip, user_agent, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)
             """,
             (
                 form_type,
@@ -574,6 +676,7 @@ def refill_response(
                 current["match_label"],
                 submitter,
                 json.dumps(merged, ensure_ascii=False, sort_keys=True),
+                _json_or_none(merged_notes or None),
                 1 if flags else 0,
                 _merge_flag_reason(None, flags),
                 None,

@@ -1,4 +1,4 @@
-﻿"""契约 §4：图片上传（压缩 / 剥 EXIF / 缩略图 / HEIC 拒绝）。"""
+"""契约 §4：图片上传（压缩 / 剥 EXIF / 缩略图 / HEIC 拒绝）。"""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ def _upload(client, response_id: int, files: list[tuple[str, bytes, str]]):
 
 def test_upload_compresses_and_strips_exif(api, client):
     api.seed_two_teams()
-    created = api.off_field("20001", {"launcher_type": "flywheel"}).json()
+    created = api.off_field("20001", {"drivetrain": "mecanum"}).json()
 
     resp = _upload(client, created["id"], [("pit.jpg", _jpeg_bytes(exif=True), "image/jpeg")])
     assert resp.status_code == 200, resp.text
@@ -68,7 +68,7 @@ def test_upload_compresses_and_strips_exif(api, client):
 
 def test_rejects_heic_with_chinese_hint(api, client):
     api.seed_two_teams()
-    created = api.off_field("20001", {"launcher_type": "flywheel"}).json()
+    created = api.off_field("20001", {"drivetrain": "mecanum"}).json()
     heic = b"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic" + b"\x00" * 64
     resp = _upload(client, created["id"], [("IMG_0001.HEIC", heic, "image/heic")])
     assert resp.status_code == 400
@@ -81,7 +81,7 @@ def test_rejects_heic_with_chinese_hint(api, client):
 
 def test_rejects_garbage_and_oversize(api, client):
     api.seed_two_teams()
-    created = api.off_field("20001", {"launcher_type": "flywheel"}).json()
+    created = api.off_field("20001", {"drivetrain": "mecanum"}).json()
 
     garbage = _upload(client, created["id"], [("x.jpg", b"definitely not an image", "image/jpeg")])
     assert garbage.status_code == 400
@@ -114,7 +114,7 @@ def test_upload_to_missing_response(api, client):
 
 def test_attachment_rows_written(api, client):
     api.seed_two_teams()
-    created = api.off_field("20001", {"launcher_type": "flywheel"}).json()
+    created = api.off_field("20001", {"drivetrain": "mecanum"}).json()
     _upload(client, created["id"], [("a.jpg", _jpeg_bytes((800, 600)), "image/jpeg")])
     db = db_rows(client)
     try:

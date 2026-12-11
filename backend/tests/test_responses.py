@@ -73,26 +73,25 @@ def test_different_submitter_keeps_both_live(api, client):
 
 def test_off_field_edits_same_profile(api, client):
     _teams(api)
-    first = api.off_field("20001", {"launcher_type": "flywheel", "oral_note": "轮射很快"}).json()
+    first = api.off_field("20001", {"drivetrain": "mecanum", "oral_note": "轮射很快"}).json()
     assert first["mode"] == "new"
 
-    second = api.off_field("20001", {"robot_size": "under_18", "auto_capable": False}).json()
+    # v0.2 的 off_field 只剩 3 个 payload 字段，第二次提交只改底盘 → 就地编辑同一份档案
+    second = api.off_field("20001", {"drivetrain": "swerve"}).json()
     assert second["mode"] == "edit"
     assert second["id"] == first["id"]
-    assert sorted(second["updated_fields"]) == ["auto_capable", "robot_size"]
+    assert second["updated_fields"] == ["drivetrain"]
 
     profile = client.get("/api/responses", params={"mode": "current_profile"}).json()
     assert profile["total"] == 1
     assert profile["items"][0]["payload"] == {
-        "launcher_type": "flywheel",
+        "drivetrain": "swerve",
         "oral_note": "轮射很快",
-        "robot_size": "under_18",
-        "auto_capable": False,
     }
-    # 编辑留痕：2 次改动各一行 edit_log
+    # 编辑留痕：第二次提交改了 1 个字段 → 1 行 edit_log
     db = db_rows(client)
     try:
-        assert db.execute("SELECT count(*) FROM edit_log").fetchone()[0] == 2
+        assert db.execute("SELECT count(*) FROM edit_log").fetchone()[0] == 1
     finally:
         db.close()
 
@@ -100,22 +99,21 @@ def test_off_field_edits_same_profile(api, client):
 def test_patch_is_shallow_merge_and_null_deletes(api, client):
     _teams(api)
     created = api.off_field(
-        "20001", {"launcher_type": "flywheel", "oral_note": "待补", "auto_capable": True}
+        "20001", {"drivetrain": "mecanum", "oral_note": "待补"}
     ).json()
     resp = client.patch(
         f"/api/responses/{created['id']}",
-        json={"payload": {"oral_note": None, "robot_size": "unclear"}, "edited_by": "队长"},
+        json={"payload": {"oral_note": None, "drivetrain": "tank"}, "edited_by": "队长"},
     )
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert sorted(body["updated"]) == ["oral_note", "robot_size"]
+    assert sorted(body["updated"]) == ["drivetrain", "oral_note"]
     assert body["edited_at"]
 
     rows = _all_records(client)["items"]
     item = rows[0]
     assert "oral_note" not in item["payload"]
-    assert item["payload"]["launcher_type"] == "flywheel"
-    assert item["payload"]["robot_size"] == "unclear"
+    assert item["payload"]["drivetrain"] == "tank"
     assert item["is_superseded"] is False  # D-083：PATCH 不动作废标记
     assert item["edited_by"] == "队长"
 
@@ -155,7 +153,15 @@ def test_create_response_error_paths(api, client):
         json={"form_type": "guess", "team_key": "20001", "submitter": "小明", "payload": {"t_boolean": True}},
     )
     assert bad_form.status_code == 400
-    assert bad_form.json()["error"]["code"] == "FORM_TYPE_INVALID"
+    # v0.2（D-124）：未知表单类型一律 400 unknown_form_type（direct 下线也走这条）
+    assert bad_form.json()["error"]["code"] == "unknown_form_type"
+
+    direct = client.post(
+        "/api/responses",
+        json={"form_type": "direct", "team_key": "20001", "submitter": "小明", "payload": {"t_boolean": True}},
+    )
+    assert direct.status_code == 400
+    assert direct.json()["error"]["code"] == "unknown_form_type"
 
     unknown_team = api.on_field("29999", "Q-1", {"teleop_score": 1}, check=False)
     assert unknown_team.status_code == 404
@@ -170,9 +176,10 @@ def test_create_response_error_paths(api, client):
 
     no_submitter = client.post(
         "/api/responses",
-        json={"form_type": "direct", "team_key": "20001", "submitter": "  ", "payload": {"t_boolean": True}},
+        json={"form_type": "on_field", "team_key": "20001", "match_label": "Q-1", "submitter": "  ", "payload": {"teleop_score": 1}},
     )
     assert no_submitter.status_code == 400
+    assert no_submitter.json()["error"]["field"] == "submitter"
 
     unknown_field = api.on_field("20001", "Q-1", {"wat": 1}, check=False)
     assert unknown_field.status_code == 400
@@ -190,13 +197,13 @@ def test_read_mode_is_required(api, client):
 
 def test_refill_off_field_edits_profile(api, client):
     _teams(api)
-    created = api.off_field("20001", {"launcher_type": "flywheel"}).json()
+    created = api.off_field("20001", {"drivetrain": "mecanum"}).json()
     resp = client.post(f"/api/responses/{created['id']}/refill", json={})
     assert resp.status_code == 201, resp.text
     body = resp.json()
     assert body["mode"] == "edit"
     assert body["id"] == created["id"]
-    assert body["payload"] == {"launcher_type": "flywheel"}
+    assert body["payload"] == {"drivetrain": "mecanum"}
 
 
 def test_refill_on_field_creates_new_and_supersedes(api, client):

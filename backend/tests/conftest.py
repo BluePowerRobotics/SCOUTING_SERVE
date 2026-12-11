@@ -99,6 +99,7 @@ class Api:
         *,
         match_label: str | None = None,
         submitter: str = "小明",
+        field_notes: dict[str, Any] | None = None,
         check: bool = True,
     ):
         body = {
@@ -109,12 +110,20 @@ class Api:
         }
         if match_label is not None:
             body["match_label"] = match_label
+        if field_notes is not None:
+            body["field_notes"] = field_notes
         resp = self.client.post("/api/responses", json=body)
         if check:
             assert resp.status_code in (200, 201), resp.text
         return resp
 
-    def on_field(self, team_key: str, match_label: str = "Q-1", payload: dict[str, Any] | None = None, **kwargs):
+    def on_field(
+        self,
+        team_key: str,
+        match_label: str = "Q-1",
+        payload: dict[str, Any] | None = None,
+        **kwargs,
+    ):
         return self.submit("on_field", team_key, payload, match_label=match_label, **kwargs)
 
     def off_field(self, team_key: str, payload: dict[str, Any] | None = None, **kwargs):

@@ -27,7 +27,12 @@ FIELD_TYPES = {
 }
 
 # raw_response.form_type 的 CHECK 只允许这三种（D-019/D-020/D-021）
+# 注意：CHECK 里保留 direct，是为了让 v0.1 的历史行仍能读出来（D-124）。
 FORM_TYPES = ("on_field", "off_field", "direct")
+
+# 可以「新提交」的表单类型（契约 §10.1 / D-124）：v0.2 起 direct 已下线，
+# forms.json 里不再有它；提交 direct 一律 400 unknown_form_type。
+SUBMIT_FORM_TYPES = ("on_field", "off_field")
 
 _KEY_CHARS = set("abcdefghijklmnopqrstuvwxyz0123456789_")
 
@@ -159,6 +164,7 @@ def _validate_forms_doc(doc: Any, errors: list[str]) -> dict[str, Any]:
         if not isinstance(fields, list):
             errors.append(f"{prefix}.fields: 必须是数组")
             continue
+        _validate_form_optionals(form_def, prefix, errors)
         seen: set[str] = set()
         clean_fields: list[dict[str, Any]] = []
         for idx, field in enumerate(fields):
@@ -190,11 +196,53 @@ def _validate_forms_doc(doc: Any, errors: list[str]) -> dict[str, Any]:
                         f"{prefix}.fields[{field['key']}].extras: 附加子题 {name!r} 不能再挂附加子题"
                     )
         forms[form_type] = {**form_def, "fields": clean_fields}
+        # 契约 §10.1：field.section 必须指向本表单真实存在的分区，否则前端渲染会丢题。
+        section_keys = {
+            s.get("key") for s in (form_def.get("sections") or []) if isinstance(s, dict) and s.get("key")
+        }
+        if section_keys:
+            for field in clean_fields:
+                name = field.get("section")
+                if name is not None and name not in section_keys:
+                    errors.append(
+                        f"{prefix}.fields[{field['key']}].section: 引用了不存在的分区 {name!r}"
+                    )
 
-    missing = [ft for ft in FORM_TYPES if ft not in forms]
+    missing = [ft for ft in SUBMIT_FORM_TYPES if ft not in forms]
     if missing:
-        errors.append(f"forms.json: 缺少表单 {', '.join(missing)}（raw_response 的 CHECK 只允许这三型）")
+        errors.append(f"forms.json: 缺少表单 {', '.join(missing)}（v0.2 只要求 on_field 与 off_field；direct 已下线）")
     return forms
+
+
+def _validate_form_optionals(form_def: dict[str, Any], prefix: str, errors: list[str]) -> None:
+    """契约 §10.1 的 form 级可选键：sections / more_group_label / other_group_label。"""
+    sections = form_def.get("sections")
+    if sections is not None:
+        if not isinstance(sections, list):
+            errors.append(f"{prefix}.sections: 必须是数组")
+        else:
+            keys: set[str] = set()
+            for si, section in enumerate(sections):
+                sprefix = f"{prefix}.sections[{si}]"
+                if not isinstance(section, dict):
+                    errors.append(f"{sprefix}: 必须是 {{key,title}} 对象")
+                    continue
+                skey = section.get("key")
+                if not isinstance(skey, str) or not skey:
+                    errors.append(f"{sprefix}.key: 必须是非空字符串")
+                elif skey in keys:
+                    errors.append(f"{sprefix}.key: 分区 key 重复：{skey}")
+                else:
+                    keys.add(skey)
+                if not isinstance(section.get("title"), str) or not str(section.get("title")).strip():
+                    errors.append(f"{sprefix}.title: 必须是非空字符串")
+                hint = section.get("hint")
+                if hint is not None and not isinstance(hint, str):
+                    errors.append(f"{sprefix}.hint: 必须是字符串")
+    for name in ("more_group_label", "other_group_label"):
+        value = form_def.get(name)
+        if value is not None and (not isinstance(value, str) or not value.strip()):
+            errors.append(f"{prefix}.{name}: 必须是非空字符串")
 
 
 def _validate_field(field: Any, prefix: str, errors: list[str]) -> dict[str, Any] | None:
@@ -255,6 +303,12 @@ def _validate_field(field: Any, prefix: str, errors: list[str]) -> dict[str, Any
         limit = field.get("max_points_per_path")
         if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0):
             errors.append(f"{prefix}.max_points_per_path: 必须是正整数")
+        # 契约 §10.1（v0.2）：一条路径最多 5 个点、一份记录最多 5 条路径
+        paths_limit = field.get("max_paths")
+        if paths_limit is not None and (
+            isinstance(paths_limit, bool) or not isinstance(paths_limit, int) or paths_limit <= 0
+        ):
+            errors.append(f"{prefix}.max_paths: 必须是正整数")
     elif ftype == "tap_dots":
         limit = field.get("max_points")
         if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0):
@@ -270,7 +324,57 @@ def _validate_field(field: Any, prefix: str, errors: list[str]) -> dict[str, Any
                     errors.append(f"{prefix}.extras[{ei}]: 必须是非空字段 key")
                 elif name == key:
                     errors.append(f"{prefix}.extras[{ei}]: 不能引用自己")
+
+    # 契约 §10.1（v0.2）新增可选键：全部可选、缺省有值，写错了要能当场发现。
+    _validate_field_optionals(field, prefix, ftype, errors)
     return dict(field)
+
+
+def _validate_field_optionals(field: dict[str, Any], prefix: str, ftype: str, errors: list[str]) -> None:
+    """契约 §10.1 的 field 级可选键：section / notes / step / hidden_when / primary / core。"""
+    section = field.get("section")
+    if section is not None and (not isinstance(section, str) or not section.strip()):
+        errors.append(f"{prefix}.section: 必须是非空字符串（对应 form.sections 里的 key）")
+    notes = field.get("notes")
+    if notes is not None and not isinstance(notes, bool):
+        errors.append(f"{prefix}.notes: 必须是 true/false")
+    step = field.get("step")
+    if step is not None:
+        if isinstance(step, bool) or not isinstance(step, (int, float)) or step <= 0:
+            errors.append(f"{prefix}.step: 必须是正数")
+    primary = field.get("primary")
+    if primary is not None and not isinstance(primary, bool):
+        errors.append(f"{prefix}.primary: 必须是 true/false")
+    core = field.get("core")
+    if core is not None and not isinstance(core, bool):
+        errors.append(f"{prefix}.core: 必须是 true/false")
+    hidden = field.get("hidden_when")
+    if hidden is not None:
+        if not isinstance(hidden, dict):
+            errors.append(f"{prefix}.hidden_when: 必须是 {{field, in?, not_in?}} 对象")
+        else:
+            target = hidden.get("field")
+            if not isinstance(target, str) or not target:
+                errors.append(f"{prefix}.hidden_when.field: 必须是被联动字段的 key")
+            for cond in ("in", "not_in"):
+                values = hidden.get(cond)
+                if values is None:
+                    continue
+                if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+                    errors.append(f"{prefix}.hidden_when.{cond}: 必须是字符串数组")
+            if hidden.get("in") is None and hidden.get("not_in") is None:
+                errors.append(f"{prefix}.hidden_when: in 与 not_in 至少要有一个")
+    if ftype in ("single_choice", "multi_choice"):
+        for oi, opt in enumerate(field.get("options") or []):
+            if not isinstance(opt, dict):
+                continue
+            oprefix = f"{prefix}.options[{oi}]"
+            opt_primary = opt.get("primary")
+            if opt_primary is not None and not isinstance(opt_primary, bool):
+                errors.append(f"{oprefix}.primary: 必须是 true/false")
+            group = opt.get("group")
+            if group is not None and group != "other":
+                errors.append(f"{oprefix}.group: 目前只支持 \"other\"（收进「其他」展开区）")
 
 
 # ---------------------------------------------------------------------- 队员

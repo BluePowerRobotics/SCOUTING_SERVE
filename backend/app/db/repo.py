@@ -8,8 +8,8 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
 
-from ..core.timeutil import utc_now
-from .rows import parse_payload
+from ..core.timeutil import to_local_iso, utc_now
+from .rows import parse_notes, parse_payload
 
 NUMBER_KEY_RE = re.compile(r"^\d{4,5}$")
 NOW_SQL = "strftime('%Y-%m-%dT%H:%M:%SZ','now')"
@@ -364,6 +364,80 @@ def _is_subset_family(values: dict[str, list[str]]) -> bool:
 
 def payload_of(row: sqlite3.Row) -> dict[str, Any]:
     return parse_payload(row["payload"])
+
+
+def field_notes_of(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
+    """docs/04 §13.1：raw_response.field_notes 的 JSON 对象；NULL / '{}' 都返回 {}。
+
+    老库（v1）行这一列是 NULL，读出来就是空 dict，不需要回填。
+    """
+    return parse_notes(row)
+
+
+def latest_photo(conn: sqlite3.Connection, team_key: str) -> sqlite3.Row | None:
+    """报告「照片」列（D-135）：最新 off_field 首图，没有就取最新 on_field 首图。
+
+    只要有效行（is_superseded=0）；取每份记录里 sort_order 最小的那张。
+    """
+    for form_type in ("off_field", "on_field"):
+        row = conn.execute(
+            """
+            SELECT a.* FROM attachment a
+            JOIN raw_response r ON r.id = a.response_id
+            WHERE r.team_key = ? AND r.form_type = ? AND r.is_superseded = 0
+            ORDER BY r.created_at DESC, r.id DESC, a.sort_order, a.id
+            LIMIT 1
+            """,
+            (team_key, form_type),
+        ).fetchone()
+        if row is not None:
+            return row
+    return None
+
+
+def latest_field_value(
+    conn: sqlite3.Connection, team_key: str, form_type: str, key: str
+) -> tuple[Any, str | None]:
+    """某队最新一份（该表单）记录里某个字段的值 → ``(value, response_id)``。
+
+    D-135 / 契约 §10.4：报告「底盘类型」列取最新 off_field 的 drivetrain，
+    没有档案才回落到最新 on_field。只读有效行，不做旧口径映射（映射在报告层做）。
+    """
+    row = conn.execute(
+        """
+        SELECT id, payload FROM raw_response
+        WHERE team_key = ? AND form_type = ? AND is_superseded = 0
+        ORDER BY created_at DESC, id DESC LIMIT 1
+        """,
+        (team_key, form_type),
+    ).fetchone()
+    if row is None:
+        return None, None
+    return parse_payload(row["payload"]).get(key), str(row["id"])
+
+
+def pick_row(conn: sqlite3.Connection, team_key: str) -> sqlite3.Row | None:
+    """docs/04 §13.2：该队当前的人工「建议选盟」标记（无则 None）。"""
+    return conn.execute("SELECT * FROM team_pick WHERE team_key = ?", (team_key,)).fetchone()
+
+
+def all_picks(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+    """一次性取全表，供 overview 批量填 pick（避免 N+1 查询）。"""
+    rows = conn.execute("SELECT * FROM team_pick").fetchall()
+    return {str(row["team_key"]): pick_dict(row) for row in rows}
+
+
+def pick_dict(row: sqlite3.Row | dict[str, Any] | None) -> dict[str, Any] | None:
+    """契约 §10.4/§10.5 的 pick 形状；无记录返回 None（不是空对象）。"""
+    if row is None:
+        return None
+    return {
+        "status": row["status"],
+        "stars": row["stars"],
+        "note": row["note"],
+        "updated_by": row["updated_by"],
+        "updated_at": to_local_iso(row["updated_at"]) if row["updated_at"] else None,
+    }
 
 
 def touch(conn: sqlite3.Connection, response_id: int) -> str:

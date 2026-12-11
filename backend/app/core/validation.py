@@ -27,6 +27,9 @@ from typing import Any
 from .config_store import ConfigStore
 from .errors import ApiError
 
+# docs/04 §13.1 / 契约 §10.2：每题补充文字单条上限（字符数）。
+FIELD_NOTE_MAX_LENGTH = 2000
+
 
 def _num(value: Any) -> float | None:
     if isinstance(value, bool):
@@ -100,6 +103,66 @@ def validate_payload(
         if normalized is not None:
             clean[key] = normalized
     return clean, flags
+
+
+def validate_field_notes(
+    store: ConfigStore,
+    form_type: str,
+    field_notes: Any,
+    *,
+    partial: bool = False,
+) -> dict[str, Any]:
+    """校验「每题 + 补充文字」（docs/04 §13.1 / 契约 §10.2 §10.3 / D-139）。
+
+    返回可直接浅合并进 ``raw_response.field_notes`` 的 dict：
+    ``{key: "文字"}`` 写入；``{key: None}`` 表示删除该 key（PATCH 的显式 null、
+    或 POST/PATCH 给了空串）。空串按「删掉」处理，绝不落一个空字符串。
+
+    与 payload 严格分开：不参与任何聚合、排序、CSV 列。
+    """
+    if field_notes is None:
+        return {}
+    if not isinstance(field_notes, dict):
+        raise ApiError(
+            400,
+            "VALIDATION_ERROR",
+            "field_notes 必须是 JSON 对象（字段名 → 补充文字）",
+            "field_notes",
+        )
+    fields = store.fields(form_type)
+    clean: dict[str, Any] = {}
+    for key, value in field_notes.items():
+        if key not in fields:
+            raise ApiError(
+                400,
+                "unknown_field_key",
+                f"字段 {key!r} 不在 {form_type} 的字段表里，不能给它加补充文字",
+                key,
+            )
+        if value is None:
+            if partial:
+                clean[key] = None
+            continue
+        if not isinstance(value, str):
+            raise ApiError(
+                400,
+                "VALIDATION_ERROR",
+                f"字段 {key!r} 的补充文字必须是字符串",
+                f"field_notes.{key}",
+            )
+        text = value.strip()
+        if not text:
+            clean[key] = None  # 契约 §10.2：空串等同删除
+            continue
+        if len(text) > FIELD_NOTE_MAX_LENGTH:
+            raise ApiError(
+                400,
+                "note_too_long",
+                f"字段 {key!r} 的补充文字 {len(text)} 字，超过上限 {FIELD_NOTE_MAX_LENGTH} 字",
+                f"field_notes.{key}",
+            )
+        clean[key] = text
+    return clean
 
 
 def _validate_value(field_def: dict[str, Any], value: Any, flags: list[str]) -> Any:

@@ -4,6 +4,10 @@ t3 端到端跑出的真实断链：前端按契约发 ``[{"points": [...]}]`` /
 后端只认裸点数组，整条答卷 400 丢失。这里把「契约形状 + 历史裸数组 + 非法形状 + 回读 +
 报告页抽取」全部钉住，避免再出现 54 passed 却漏掉真断点的情况。
 
+v0.2 起 ``direct`` 测试表单已删除（D-124），几何用例改用真实题目：
+``on_field.auto_paths``（path_list，≤5 条 × ≤5 点）与
+``on_field.pollen_zone_dots``（tap_dots，≤10 点）。
+
 入库形状（与 docs/04 §4 契约示例一致）：
 - path_list → ``[{"points": [[x,y], ...]}, ...]``
 - tap_dots  → ``{"points": [[x,y], ...]}``
@@ -26,7 +30,7 @@ ON_FIELD_POINTS = [[0.15, 0.25], [0.35, 0.45], [0.55, 0.65]]
 
 
 # ---------------------------------------------------------------- 读回工具
-def _read_payload(client, response_id: int, form_type: str = "direct", team_key: str = "20001") -> dict:
+def _read_payload(client, response_id: int, form_type: str = "on_field", team_key: str = "20001") -> dict:
     body = client.get(
         "/api/responses",
         params={
@@ -44,31 +48,31 @@ def _read_payload(client, response_id: int, form_type: str = "direct", team_key:
 def test_path_list_contract_shape_roundtrip(api, client):
     """前端真实形状 [{"points":...}] 必须 201，且回读形状与契约一致。"""
     api.seed_two_teams()
-    created = api.submit("direct", "20001", {"t_paths": CONTRACT_PATHS}).json()
+    created = api.on_field("20001", "Q-1", {"auto_paths": CONTRACT_PATHS}).json()
     assert created["mode"] == "new"
-    assert _read_payload(client, created["id"])["t_paths"] == CONTRACT_PATHS
+    assert _read_payload(client, created["id"])["auto_paths"] == CONTRACT_PATHS
 
 
 @pytest.mark.parametrize("legacy", [LEGACY_PATHS_FLAT, LEGACY_PATHS_NESTED])
 def test_path_list_legacy_shape_normalized_to_contract(api, client, legacy):
     """历史裸点数组仍能 201，但入库前归一化成契约对象形状。"""
     api.seed_two_teams()
-    created = api.submit("direct", "20001", {"t_paths": legacy}, submitter="历史数据").json()
-    assert _read_payload(client, created["id"])["t_paths"] == CONTRACT_PATHS
+    created = api.on_field("20001", "Q-1", {"auto_paths": legacy}, submitter="历史数据").json()
+    assert _read_payload(client, created["id"])["auto_paths"] == CONTRACT_PATHS
 
 
 def test_path_list_multiple_contract_objects(api, client):
     """多条路径（每条一个对象）照收；allow_multiple_paths=true。"""
     api.seed_two_teams()
-    created = api.submit("direct", "20001", {"t_paths": MULTI_PATHS}, submitter="多路径").json()
-    assert _read_payload(client, created["id"])["t_paths"] == MULTI_PATHS
+    created = api.on_field("20001", "Q-1", {"auto_paths": MULTI_PATHS}, submitter="多路径").json()
+    assert _read_payload(client, created["id"])["auto_paths"] == MULTI_PATHS
 
 
 def test_path_list_legacy_nested_two_point_paths_not_misread(api, client):
     """两条各含 2 个点的路径：不能被误判成「一条含 2 个点的路径」。"""
     api.seed_two_teams()
-    created = api.submit("direct", "20001", {"t_paths": MULTI_PATHS_LEGACY}, submitter="歧义形状").json()
-    assert _read_payload(client, created["id"])["t_paths"] == MULTI_PATHS
+    created = api.on_field("20001", "Q-1", {"auto_paths": MULTI_PATHS_LEGACY}, submitter="歧义形状").json()
+    assert _read_payload(client, created["id"])["auto_paths"] == MULTI_PATHS
 
 
 @pytest.mark.parametrize(
@@ -85,7 +89,7 @@ def test_path_list_legacy_nested_two_point_paths_not_misread(api, client):
 )
 def test_path_list_invalid_shapes_400(api, client, bad_value):
     api.seed_two_teams()
-    resp = api.submit("direct", "20001", {"t_paths": bad_value}, check=False)
+    resp = api.on_field("20001", "Q-1", {"auto_paths": bad_value}, check=False)
     assert resp.status_code == 400, resp.text
     assert resp.json()["error"]["code"] in {"VALIDATION_ERROR", "OUT_OF_RANGE"}
 
@@ -93,14 +97,14 @@ def test_path_list_invalid_shapes_400(api, client, bad_value):
 # ---------------------------------------------------------------- tap_dots 写入
 def test_tap_dots_contract_shape_roundtrip(api, client):
     api.seed_two_teams()
-    created = api.submit("direct", "20001", {"t_tap_dots": TAP_CONTRACT}, submitter="打点契约").json()
-    assert _read_payload(client, created["id"])["t_tap_dots"] == TAP_CONTRACT
+    created = api.on_field("20001", "Q-1", {"pollen_zone_dots": TAP_CONTRACT}, submitter="打点契约").json()
+    assert _read_payload(client, created["id"])["pollen_zone_dots"] == TAP_CONTRACT
 
 
 def test_tap_dots_legacy_bare_array_normalized(api, client):
     api.seed_two_teams()
-    created = api.submit("direct", "20001", {"t_tap_dots": TAP_LEGACY}, submitter="打点历史").json()
-    assert _read_payload(client, created["id"])["t_tap_dots"] == TAP_CONTRACT
+    created = api.on_field("20001", "Q-1", {"pollen_zone_dots": TAP_LEGACY}, submitter="打点历史").json()
+    assert _read_payload(client, created["id"])["pollen_zone_dots"] == TAP_CONTRACT
 
 
 @pytest.mark.parametrize(
@@ -115,7 +119,7 @@ def test_tap_dots_legacy_bare_array_normalized(api, client):
 )
 def test_tap_dots_invalid_shapes_400(api, client, bad_value):
     api.seed_two_teams()
-    resp = api.submit("direct", "20001", {"t_tap_dots": bad_value}, check=False)
+    resp = api.on_field("20001", "Q-1", {"pollen_zone_dots": bad_value}, check=False)
     assert resp.status_code == 400, resp.text
     assert resp.json()["error"]["code"] in {"VALIDATION_ERROR", "OUT_OF_RANGE"}
 
@@ -169,7 +173,7 @@ def test_on_field_legacy_paths_also_reach_reports(api, client):
 
 
 def test_on_field_stage_extras_reach_payload(api, client):
-    """D-118：挂在题目下的附加子题（热区打点）也是普通字段，能入库、能回读、能进简报。"""
+    """D-118/D-126：热区打点是普通字段，能入库、能回读、能进简报。"""
     _seed_match(api)
     payload = {"pollen_zone_dots": {"points": [[0.25, 0.5]]}}
     created = api.on_field("20001", "Q-77", payload).json()
@@ -181,6 +185,8 @@ def test_on_field_stage_extras_reach_payload(api, client):
     cards = tactic["opponents"] + tactic.get("allies", [])
     card = next(item for item in cards if item["team_key"] == "20001")
     assert [0.25, 0.5] in card["tap_points"]
+    # 契约 §10.6：hot_zones 的每一项是 [{"points":[...]}]（不是裸点数组）
+    assert card["hot_zones"]["pollen"] == [{"points": [[0.25, 0.5]]}]
 
 
 # ---------------------------------------------------------------- 读取侧工具

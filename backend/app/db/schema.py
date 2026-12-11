@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VER = 1
+SCHEMA_VER = 2
 
 DDL: tuple[str, ...] = (
     """
@@ -74,6 +74,7 @@ DDL: tuple[str, ...] = (
         user_agent    TEXT,
         created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
         updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+        field_notes   TEXT,
         CHECK (form_type <> 'on_field' OR (match_label IS NOT NULL AND length(trim(match_label)) > 0))
     )
     """,
@@ -118,6 +119,25 @@ DDL: tuple[str, ...] = (
         created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
     )
     """,
+    # docs/04 §13.2（v0.2）：一支队一行的人工「建议选盟」标记，不是历史流水。
+    # 三键全空时由接口 DELETE，而不是留一行全 NULL（表级 CHECK 也不允许）。
+    """
+    CREATE TABLE IF NOT EXISTS team_pick (
+        team_key      TEXT PRIMARY KEY REFERENCES team(team_key) ON DELETE CASCADE,
+        status        TEXT CHECK (status IN ('candidate','picked','excluded')),
+        stars         INTEGER CHECK (stars BETWEEN 1 AND 5),
+        note          TEXT,
+        updated_by    TEXT,
+        updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+        CHECK (status IS NOT NULL OR stars IS NOT NULL OR note IS NOT NULL)
+    )
+    """,
+)
+
+
+# docs/04 §13.1（v0.2）：给已有库补列用。新库由 DDL 一次建到位，这里只是兜底。
+ENSURE_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    ("raw_response", "field_notes", "TEXT"),
 )
 
 
@@ -130,8 +150,11 @@ def init_db(conn: sqlite3.Connection, config_ver: str) -> dict[str, Any]:
     for statement in DDL:
         conn.execute(statement)
 
+    _ensure_columns(conn)
+
     version = int(conn.execute("PRAGMA user_version").fetchone()[0])
-    if version == 0:
+    if version < SCHEMA_VER:
+        # docs/04 §13.5：v1 库原地升级（不重建表、不丢数据），新库一次建到位。
         conn.execute(f"PRAGMA user_version = {SCHEMA_VER}")
     elif version > SCHEMA_VER:  # pragma: no cover - 降级部署的防线
         raise RuntimeError(
@@ -148,6 +171,18 @@ def init_db(conn: sqlite3.Connection, config_ver: str) -> dict[str, Any]:
     )
     conn.execute("UPDATE app_config SET config_ver = ?, schema_ver = ? WHERE id = 1", (config_ver, SCHEMA_VER))
     return capabilities(conn)
+
+
+def _ensure_columns(conn: sqlite3.Connection) -> None:
+    """docs/04 §13.1/§13.5：老库缺列时补列，不重建表。
+
+    SQLite 没有 ``ADD COLUMN IF NOT EXISTS``，所以先查 ``PRAGMA table_info``。
+    只做加法，绝不 DROP；已存在就跳过，重复启动安全。
+    """
+    for table, column, decl in ENSURE_COLUMNS:
+        existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+        if column not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
 
 
 def capabilities(conn: sqlite3.Connection) -> dict[str, Any]:

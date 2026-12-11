@@ -7,6 +7,13 @@ off_field 档案的 5 个不同字段，只有 2/5 保住，而 ``edit_log`` 仍
 方式**直接调 service 层函数**：每个线程一条独立 sqlite 连接，用 barrier 同时起跑，
 复现同一竞争面。断言标准与现场一致：最终 payload 一个字段都不能少，且 edit_log
 条数/内容必须等于真实发生的字段改动。
+
+v0.2 起 ``off_field``（赛前档案）只剩 3 个字段（D-123：照片 / 底盘 / 口述备注），
+凑不出 5 个并发样本。两条竞态面因此分开测：
+
+* **PATCH** 对任何行都是「读-合并-写」，用字段最多的 ``on_field`` 起 5 个线程；
+* **refill** 只有 ``off_field`` 是原地合并（``on_field``/``direct`` 的 refill 是另起
+  新行 + 作废旧的，本来就没有同一行的竞态），所以用它仅有的 2 个可写字段起 2 个线程。
 """
 
 from __future__ import annotations
@@ -23,6 +30,11 @@ from app.api.schemas import RefillRequest, ResponsePatch
 from app.db.connection import connection
 
 THREADS = 5
+MATCH_LABEL = "Q-1"
+# 建行时先落一个字段（on_field 不接受空 payload），并发样本必须避开它，
+# 否则「值没变」不会产生 edit_log 行，与断言口径不符。
+SEED_FIELD = ("score_focus", "flower")
+WRITABLE_TYPES = {"single_choice", "multi_choice", "boolean", "number", "text"}
 
 
 def _request(app, method: str = "PATCH") -> Request:
@@ -38,29 +50,54 @@ def _request(app, method: str = "PATCH") -> Request:
     )
 
 
-def _field_samples(client) -> list[tuple[str, Any]]:
-    """从 forms.json 真相源里挑 5 个类型各异的可写字段，并造合法值。"""
+def _field_samples(
+    client,
+    form_type: str = "on_field",
+    count: int = THREADS,
+    skip: tuple[str, ...] = (),
+) -> list[tuple[str, Any]]:
+    """从 forms.json 真相源里挑 ``count`` 个可写字段（尽量题型各异），并造合法值。"""
     forms = client.get("/api/config/forms").json()["forms"]
     picked: list[tuple[str, Any]] = []
-    for field in forms["off_field"]["fields"]:
+    seen_types: set[str] = set()
+
+    def sample(field: dict) -> Any:
+        ftype = field["type"]
+        if ftype == "single_choice":
+            return field["options"][0]["key"]
+        if ftype == "multi_choice":
+            return [field["options"][0]["key"]]
+        if ftype == "boolean":
+            return True
+        if ftype == "number":
+            return field["min"] if field.get("min") is not None else 1
+        return "并发补充"
+
+    candidates: list[tuple[str, Any, str]] = []
+    for field in forms[form_type]["fields"]:
         ftype = field["type"]
         key = field["key"]
-        if ftype == "single_choice":
-            value: Any = field["options"][0]["key"]
-        elif ftype == "multi_choice":
-            value = [field["options"][0]["key"]]
-        elif ftype == "boolean":
-            value = True
-        elif ftype == "number":
-            value = field["min"] if field.get("min") is not None else 1
-        elif ftype == "text":
-            value = "并发补充"
-        else:  # note / path_list / tap_dots 不适合做「单字段」并发样本
+        if key in skip or ftype not in WRITABLE_TYPES:
+            continue  # image / path_list / tap_dots 不适合做「单字段」并发样本
+        candidates.append((key, sample(field), ftype))
+
+    for key, value, ftype in candidates:  # 先保证题型多样
+        if ftype in seen_types:
+            continue
+        seen_types.add(ftype)
+        picked.append((key, value))
+        if len(picked) == count:
+            return picked
+
+    for key, value, _ftype in candidates:  # 再按顺序补满
+        if len(picked) == count:
+            break
+        if any(key == existing for existing, _ in picked):
             continue
         picked.append((key, value))
-        if len(picked) == THREADS:
-            return picked
-    raise AssertionError("off_field 找不到 5 个可并发测试的字段")
+
+    assert len(picked) == count, f"{form_type} 找不到 {count} 个可并发测试的字段"
+    return picked
 
 
 def _run_concurrently(work: Callable[[int, Any], None], count: int = THREADS) -> None:
@@ -104,11 +141,16 @@ def _assert_edit_log_matches(db, response_id: int, expected: dict[str, Any]) -> 
         assert json.loads(row["new_value"]) == value
 
 
+def _seed_on_field(api, team_key: str) -> int:
+    created = api.on_field(team_key, MATCH_LABEL, {SEED_FIELD[0]: SEED_FIELD[1]}).json()
+    return created["id"]
+
+
 def test_concurrent_patch_keeps_all_five_fields_and_honest_edit_log(client, api):
     api.seed_two_teams()
-    # 空档案起步：5 个字段都是新增，changed 集合必须恰好是 5 个 key
-    response_id = api.off_field("20001", {}).json()["id"]
-    pairs = _field_samples(client)
+    # 只带一个字段起步：其余 5 个字段都是新增，changed 集合必须恰好是 5 个 key
+    response_id = _seed_on_field(api, "20001")
+    pairs = _field_samples(client, skip=(SEED_FIELD[0],))
     expected = dict(pairs)
 
     def patch(i: int, conn) -> None:
@@ -125,23 +167,28 @@ def test_concurrent_patch_keeps_all_five_fields_and_honest_edit_log(client, api)
     db = db_rows(client)
     try:
         payload = _stored_payload(db, response_id)
-        assert payload == expected, f"并发 PATCH 丢字段：{payload!r} != {expected!r}"
+        assert payload == {**dict([SEED_FIELD]), **expected}, f"并发 PATCH 丢字段：{payload!r}"
         _assert_edit_log_matches(db, response_id, expected)
     finally:
         db.close()
 
     # HTTP 回读同样完整（不给前端“显示已保存”却丢数据的机会）
-    item = client.get(
-        "/api/responses",
-        params={"mode": "current_profile", "form_type": "off_field", "team_key": "20001"},
-    ).json()["items"][0]
-    assert item["payload"] == expected
+    item = next(
+        row
+        for row in client.get(
+            "/api/responses",
+            params={"mode": "all_records", "form_type": "on_field", "team_key": "20001"},
+        ).json()["items"]
+        if row["id"] == response_id
+    )
+    assert item["payload"] == {**dict([SEED_FIELD]), **expected}
 
 
 def test_concurrent_refill_keeps_all_five_fields_and_honest_edit_log(client, api):
+    """refill 的原地合并只发生在 off_field（赛前档案）；v0.2 它只剩 2 个可写字段。"""
     api.seed_two_teams()
-    response_id = api.off_field("20002", {}).json()["id"]
-    pairs = _field_samples(client)
+    response_id = api.off_field("20001", {}).json()["id"]
+    pairs = _field_samples(client, form_type="off_field", count=2)
     expected = dict(pairs)
 
     def refill(i: int, conn) -> None:
@@ -153,7 +200,7 @@ def test_concurrent_refill_keeps_all_five_fields_and_honest_edit_log(client, api
             conn,
         )
 
-    _run_concurrently(refill)
+    _run_concurrently(refill, count=len(pairs))
 
     db = db_rows(client)
     try:
@@ -165,10 +212,10 @@ def test_concurrent_refill_keeps_all_five_fields_and_honest_edit_log(client, api
 
 
 def test_patch_and_refill_concurrently_keep_every_field(client, api):
-    """场下真实用法：有人开 PATCH 补字段，有人直接 refill 同一份档案。"""
+    """场上真实用法：有人开 PATCH 补字段，有人直接 refill 同一份档案。"""
     api.seed_two_teams()
-    response_id = api.off_field("20001", {}).json()["id"]
-    pairs = _field_samples(client)
+    response_id = api.off_field("20002", {}).json()["id"]
+    pairs = _field_samples(client, form_type="off_field", count=2)
     expected = dict(pairs)
 
     def work(i: int, conn) -> None:
@@ -188,7 +235,7 @@ def test_patch_and_refill_concurrently_keep_every_field(client, api):
                 conn,
             )
 
-    _run_concurrently(work)
+    _run_concurrently(work, count=len(pairs))
 
     db = db_rows(client)
     try:

@@ -12,7 +12,7 @@ def _seed(api):
 def test_export_has_bom_and_meta_columns(api, client):
     _seed(api)
     api.on_field("20001", "Q-1", {"teleop_score": 150, "can_shoot_large": True})
-    api.off_field("20001", {"launcher_type": "flywheel", "oral_note": "轮射, 很快"})
+    api.off_field("20001", {"drivetrain": "mecanum", "oral_note": "轮射, 很快"})
 
     resp = client.get("/api/export/responses.csv")
     assert resp.status_code == 200
@@ -24,7 +24,7 @@ def test_export_has_bom_and_meta_columns(api, client):
     lines = text.strip().splitlines()
     header = lines[0].split(",")
     assert header[:8] == ["记录ID", "表单类型", "队号", "队名", "场次", "提交者", "提交时间", "是否作废"]
-    assert "teleop_score" in header and "launcher_type" in header
+    assert "teleop_score" in header and "drivetrain" in header
     assert len(lines) == 3  # 表头 + 两条记录
 
     assert "对手甲" in text
@@ -35,12 +35,12 @@ def test_export_has_bom_and_meta_columns(api, client):
 def test_export_filters_and_invalid_form_type(api, client):
     _seed(api)
     api.on_field("20001", "Q-1", {"teleop_score": 150})
-    api.off_field("20001", {"launcher_type": "flywheel"})
+    api.off_field("20001", {"drivetrain": "mecanum"})
 
     only_profile = client.get("/api/export/responses.csv", params={"form_type": "off_field"})
     assert only_profile.status_code == 200
     text = only_profile.content.decode("utf-8-sig")
-    assert "launcher_type" in text
+    assert "drivetrain" in text
     assert "teleop_score" not in text
     assert len(text.strip().splitlines()) == 2
 

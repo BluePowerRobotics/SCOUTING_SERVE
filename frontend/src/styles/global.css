@@ -3428,6 +3428,15 @@ select.text-input {
   flex-wrap: wrap;
 }
 
+/* 排序下拉在手机上要能看清「比赛顺序（默认）」这几个字，别被 104px 卡成省略号 */
+.rpt-mobile-sort .rpt-pick-select {
+  max-width: none;
+  flex: 1 1 140px;
+  min-width: 0;
+  padding: 6px 8px;
+  font-size: 14px;
+}
+
 .rpt-mobile-sort-label {
   color: var(--muted);
   font-size: 14px;

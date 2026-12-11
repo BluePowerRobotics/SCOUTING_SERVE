@@ -730,7 +730,7 @@ function OpponentCard({
             {autoLaunchCount > 0 ? (
               <p className="tactic-muted">自动发射点：{autoLaunchCount} 处。</p>
             ) : (
-              <p className="tactic-muted">自动发射点待标注（TODO：等标记发射点）。</p>
+              <p className="tactic-muted">自动发射点还没标注（队员在地图上打标记后这里会自动统计）。</p>
             )}
           </section>
 

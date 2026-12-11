@@ -917,7 +917,7 @@ function TeamDrawer({
                   <div className="rpt-detail-metric">
                     <dt>RP贡献</dt>
                     <dd>—</dd>
-                    <small>TODO(未接官网)</small>
+                    <small>未接入官网</small>
                   </div>
                 </dl>
               </section>

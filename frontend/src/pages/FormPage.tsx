@@ -1312,7 +1312,7 @@ export function FormPage({ formType }: FormPageProps) {
                       <p className="form-section-hint">{group.section.hint}</p>
                     ) : null}
                   </div>
-                  <span className="form-section-count">{group.all.length} 题</span>
+                  <span className="form-section-count">{group.core.length} 题</span>
                   {collapsible ? (
                     <button
                       type="button"

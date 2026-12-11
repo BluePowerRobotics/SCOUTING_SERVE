@@ -2973,9 +2973,14 @@ select.text-input {
   cursor: pointer;
 }
 
-@media (min-width: 700px) {
-  .tactic-opponent-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+/* D-153：桌面不再把对战卡挤成三根竖条 —— 和手机一样上下排，卡宽铺满默认容器。 */
+@media (min-width: 1024px) {
+  .tactic-card {
+    padding: 18px 20px;
+  }
+
+  .tactic-match {
+    padding: 20px 22px;
   }
 }
 
@@ -4146,6 +4151,14 @@ select.text-input {
 
   .tactic-paths .tactic-path {
     flex: 1 1 46%;
+  }
+}
+
+/* D-153：桌面卡片铺满 960px 后，六项从 2 列提到 3 列 × 2 行 —— 一场不用滚三段，热区仍够宽。 */
+@media (min-width: 1024px) {
+  .tactic-six {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
   }
 }
 

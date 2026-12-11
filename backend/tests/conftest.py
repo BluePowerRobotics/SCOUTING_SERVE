@@ -30,14 +30,45 @@ def runtime_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return root
 
 
+TEST_PASSWORD = "test-pass-19725"
+
+
 @pytest.fixture()
-def client(runtime_root: Path):
+def auth_setup(runtime_root: Path) -> Path:
+    """D-122：每个测试一份独立口令 + 清空令牌/限流状态，测试之间互不影响。"""
+    from app.core import auth as auth_mod
+    from app.core import ratelimit
+
+    auth_mod.TOKENS.clear()
+    ratelimit.LIMITER.reset()
+    auth_mod.write_password_hash(TEST_PASSWORD, runtime_root / "data" / "auth.json")
+    return runtime_root
+
+
+@pytest.fixture()
+def client(auth_setup: Path):
+    """默认已登录的 TestClient：``Authorization`` 头已带好，测试不用每条请求重复登录。"""
     from fastapi.testclient import TestClient
 
     from app.main import app
 
     with TestClient(app) as test_client:
-        test_client.runtime_root = runtime_root  # type: ignore[attr-defined]
+        test_client.runtime_root = auth_setup  # type: ignore[attr-defined]
+        login = test_client.post("/api/auth/login", json={"password": TEST_PASSWORD})
+        assert login.status_code == 200, login.text
+        test_client.headers.update({"Authorization": f"Bearer {login.json()['token']}"})
+        yield test_client
+
+
+@pytest.fixture()
+def unauth_client(auth_setup: Path):
+    """不带令牌的 TestClient（测 401 / 登录失败 / 限频）。"""
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    with TestClient(app) as test_client:
+        test_client.runtime_root = auth_setup  # type: ignore[attr-defined]
         yield test_client
 
 

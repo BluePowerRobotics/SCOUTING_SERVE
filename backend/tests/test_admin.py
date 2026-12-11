@@ -5,7 +5,7 @@ from __future__ import annotations
 import shutil
 import sqlite3
 
-from conftest import CONFIG_DIR
+from conftest import CONFIG_DIR, TEST_PASSWORD
 
 
 def test_reload_config_ok(api, client):
@@ -31,9 +31,18 @@ def test_reload_rejects_broken_config_and_keeps_old(tmp_path, monkeypatch):
 
     from fastapi.testclient import TestClient
 
+    from app.core import auth as auth_mod
+    from app.core.ratelimit import LIMITER
     from app.main import app
 
+    # 本用例自己起 TestClient（要观察 lifespan 内的旧配置），需手动登录一次
+    auth_mod.TOKENS.clear()
+    LIMITER.reset()
+    auth_mod.write_password_hash(TEST_PASSWORD, tmp_path / "runtime" / "data" / "auth.json")
+
     with TestClient(app) as client:
+        token = client.post("/api/auth/login", json={"password": TEST_PASSWORD}).json()["token"]
+        client.headers.update({"Authorization": f"Bearer {token}"})
         assert client.get("/api/config/forms").json()["config_ver"] == "0.2.0"
 
         (cfg / "forms.json").write_text("{ 这不是 JSON", encoding="utf-8")

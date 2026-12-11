@@ -31,6 +31,14 @@ def db_path() -> Path:
     return data_root() / "data" / "scouting.db"
 
 
+def auth_path() -> Path:
+    """登录口令文件（scrypt 派生值，D-122）：``data/auth.json``，不入库、不进 git。
+
+    只在 ``scripts/set-password.py`` 里写；服务端每次登录都现读，改口令不需要重启。
+    """
+    return data_root() / "data" / "auth.json"
+
+
 def uploads_dir() -> Path:
     """图片原图 + 缩略图目录（按 YYYYMM 分子目录）。"""
     return data_root() / "uploads"

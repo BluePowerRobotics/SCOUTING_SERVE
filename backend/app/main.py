@@ -27,18 +27,27 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import API_VERSION
 from .api import admin as admin_api
+from .api import auth as auth_api
 from .api import config_api, export_api, health, images, matches, memos, reports, responses, teams
 from .api import settings as settings_api
 from .core.config_store import ConfigError, ConfigStore
 from .core.errors import error_body, install_error_handlers
 from .core.logging_setup import configure_logging, log_event
+from .core.middleware import (
+    AuthMiddleware,
+    BodyLimitMiddleware,
+    RateLimitMiddleware,
+    SecurityHeadersMiddleware,
+)
 from .core.timeutil import local_iso_now
 from .db.connection import connection
 from .db.schema import SCHEMA_VER, init_db, read_app_config
 from .paths import db_path, ensure_runtime_dirs, frontend_dist, uploads_dir
 from .state import AppState
 
-DEFAULT_ENV = "dev"
+# A1（D-123）：生产语义是默认值，dev 必须显式 APP_ENV=dev——手敲命令不能把
+# CORS 通配和 /docs 带回公网。
+DEFAULT_ENV = "prod"
 
 
 class _BenignDisconnectFilter(logging.Filter):
@@ -184,6 +193,8 @@ class SPAStaticFiles(StaticFiles):
 
 
 def create_app() -> FastAPI:
+    env = _resolve_env()
+    production = env != "dev"
     app = FastAPI(
         title="SCOUTING_SERVE API",
         version=API_VERSION,
@@ -192,10 +203,21 @@ def create_app() -> FastAPI:
             "本服务只做校验、落库、聚合与导出。"
         ),
         lifespan=lifespan,
+        # A1：生产不暴露可交互文档与 OpenAPI 描述（那是扫描器的字段地图）。
+        # dev 保留，本机自查接口仍可用。
+        docs_url=None if production else "/docs",
+        redoc_url=None if production else "/redoc",
+        openapi_url=None if production else "/openapi.json",
     )
     install_error_handlers(app)
 
-    env = _resolve_env()
+    # 中间件按「从内到外」添加（Starlette 后加的在外层）：
+    # 应用 ← 限流 ← 鉴权 ← 体积上限 ← 安全头 ← CORS(dev)
+    app.add_middleware(RateLimitMiddleware)
+    app.add_middleware(AuthMiddleware)
+    app.add_middleware(BodyLimitMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware)
+
     if env == "dev":
         # 生产由后端托管前端（同源），不需要 CORS；本地 Vite 5173 才放开
         app.add_middleware(
@@ -225,6 +247,7 @@ def create_app() -> FastAPI:
         )
 
     # 契约 §0~§7 的路由（顺序只影响 /api 前缀内的匹配，互不遮蔽）
+    app.include_router(auth_api.router)
     app.include_router(health.router)
     app.include_router(config_api.router)
     app.include_router(settings_api.router)

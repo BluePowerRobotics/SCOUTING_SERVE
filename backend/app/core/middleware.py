@@ -163,8 +163,8 @@ class AuthMiddleware:
             await self.app(scope, receive, send)
             return
 
-        expires = auth_mod.TOKENS.is_valid(_bearer_token(scope))
-        if expires is None:
+        valid = auth_mod.TOKENS.is_valid(_bearer_token(scope))
+        if valid is None:
             await _send_json(
                 send,
                 401,
@@ -178,7 +178,10 @@ class AuthMiddleware:
             )
             return
 
-        scope.setdefault("state", {})["auth_expires_at"] = expires
+        expires, member = valid
+        state = scope.setdefault("state", {})
+        state["auth_expires_at"] = expires
+        state["auth_member"] = member
         await self.app(scope, receive, send)
 
 

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { getHealth } from '../api/client';
+import { getHealth, logout } from '../api/client';
 import type { HealthResponse } from '../api/types';
 import { MemberPicker } from '../components/MemberPicker';
+import { clearAuth, getAuthMember } from '../lib/auth';
 import { useMember } from '../state/member';
 import { useForms } from '../state/forms';
 import { useMembers } from '../state/members';
@@ -43,6 +44,13 @@ export function HomePage() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState(false);
   const [gateMessage, setGateMessage] = useState('');
+
+  // D-154：队员码登录后身份固定，首页直接显示「我是：姓名」，不再让页面改。
+  const identity = getAuthMember();
+  const switchMember = useCallback(() => {
+    void logout().catch(() => undefined);
+    clearAuth();
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -124,21 +132,35 @@ export function HomePage() {
           <label className="member-label" htmlFor="member-select">
             我是
           </label>
-          <MemberPicker
-            members={members}
-            loading={membersLoading}
-            error={membersError}
-            value={member}
-            large
-            onChange={(name) => {
-              setMember(name);
-              if (name) setGateMessage('');
-            }}
-            onRetry={reloadMembers}
-          />
-          <p className="field-hint">
-            {member ? `已记住：${member}。换人时直接改这里。` : '必须先选名字（E-10），报告里要能看出是谁记的。'}
-          </p>
+          {identity ? (
+            <>
+              <p className="member-fixed" data-testid="member-fixed">
+                {identity.name}
+              </p>
+              <p className="field-hint">身份由登录码固定，报告里自动记这个名字。要换人请先退出再登。</p>
+              <button type="button" className="link-btn" onClick={switchMember}>
+                换人（退出）
+              </button>
+            </>
+          ) : (
+            <>
+              <MemberPicker
+                members={members}
+                loading={membersLoading}
+                error={membersError}
+                value={member}
+                large
+                onChange={(name) => {
+                  setMember(name);
+                  if (name) setGateMessage('');
+                }}
+                onRetry={reloadMembers}
+              />
+              <p className="field-hint">
+                {member ? `已记住：${member}。换人时直接改这里。` : '必须先选名字（E-10），报告里要能看出是谁记的。'}
+              </p>
+            </>
+          )}
           {gateMessage ? (
             <p className="gate-message" role="alert" data-testid="gate-message">
               {gateMessage}

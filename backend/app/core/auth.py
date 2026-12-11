@@ -120,44 +120,56 @@ def write_password_hash(password: str, path: Path | None = None) -> Path:
 
 
 class TokenStore:
-    """进程内会话表：只存令牌的 SHA-256，泄漏内存也拿不到可直接用的令牌。"""
+    """进程内会话表：只存令牌的 SHA-256，泄漏内存也拿不到可直接用的令牌。
+
+    每条会话带可选身份（D-154：队员码登录 → ``{"key": "member_03", "name": "队员03"}``；
+    公共口令登录 → ``None``）。
+    """
 
     def __init__(self, ttl_seconds: int = SESSION_TTL_SECONDS) -> None:
         self.ttl_seconds = ttl_seconds
         self._lock = threading.Lock()
-        self._tokens: dict[str, float] = {}
+        self._tokens: dict[str, tuple[float, dict[str, Any] | None]] = {}
 
     @staticmethod
     def _key(token: str) -> str:
         return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
-    def issue(self, *, now: float | None = None) -> tuple[str, float]:
+    def issue(
+        self,
+        member: dict[str, Any] | None = None,
+        *,
+        now: float | None = None,
+    ) -> tuple[str, float]:
         """发一枚新令牌，返回 ``(token, expires_at_epoch)``；令牌本身只在这里出现一次。"""
         token = secrets.token_urlsafe(TOKEN_BYTES)
         current = time.time() if now is None else now
         expires = current + self.ttl_seconds
         with self._lock:
             self._prune(current)
-            self._tokens[self._key(token)] = expires
+            self._tokens[self._key(token)] = (expires, member)
             while len(self._tokens) > MAX_ACTIVE_TOKENS:
-                oldest = min(self._tokens, key=self._tokens.get)  # type: ignore[arg-type]
+                oldest = min(self._tokens, key=lambda key: self._tokens[key][0])
                 self._tokens.pop(oldest, None)
         return token, expires
 
-    def is_valid(self, token: str | None, *, now: float | None = None) -> float | None:
-        """有效返回到期时间（epoch），无效/过期返回 None。"""
+    def is_valid(
+        self, token: str | None, *, now: float | None = None
+    ) -> tuple[float, dict[str, Any] | None] | None:
+        """有效返回 ``(到期时间 epoch, 身份)``，无效/过期返回 None。"""
         if not token:
             return None
         current = time.time() if now is None else now
         key = self._key(token)
         with self._lock:
-            expires = self._tokens.get(key)
-            if expires is None:
+            entry = self._tokens.get(key)
+            if entry is None:
                 return None
+            expires, member = entry
             if expires <= current:
                 self._tokens.pop(key, None)
                 return None
-            return expires
+            return expires, member
 
     def revoke(self, token: str | None) -> None:
         if not token:
@@ -170,7 +182,7 @@ class TokenStore:
             self._tokens.clear()
 
     def _prune(self, now: float) -> None:
-        expired = [key for key, expires in self._tokens.items() if expires <= now]
+        expired = [key for key, (expires, _member) in self._tokens.items() if expires <= now]
         for key in expired:
             self._tokens.pop(key, None)
 

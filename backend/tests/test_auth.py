@@ -75,7 +75,7 @@ def test_token_expires():
     store = auth_mod.TokenStore(ttl_seconds=60)
     token, expires = store.issue(now=1000.0)
     assert expires == 1060.0
-    assert store.is_valid(token, now=1059.0) == 1060.0
+    assert store.is_valid(token, now=1059.0) == (1060.0, None)
     assert store.is_valid(token, now=1061.0) is None
 
 

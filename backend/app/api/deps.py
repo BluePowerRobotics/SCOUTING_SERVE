@@ -23,6 +23,15 @@ def get_ctx(request: Request) -> AppState:
     return request.app.state.ctx  # type: ignore[attr-defined]
 
 
+def current_member(request: Request) -> dict[str, str] | None:
+    """登录身份（D-154）：队员码登录后有 ``{"key","name"}``；公共口令登录为 None。
+
+    由 ``AuthMiddleware`` 校验令牌时放进 ``request.state``，业务层只读不改。
+    """
+    member = getattr(request.state, "auth_member", None)
+    return member if isinstance(member, dict) else None
+
+
 def get_db(request: Request) -> Iterator[sqlite3.Connection]:
     """FastAPI 依赖：每个请求一条短连接，请求结束即关。"""
     ctx = get_ctx(request)

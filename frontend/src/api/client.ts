@@ -220,9 +220,11 @@ export interface LoginResult {
   token: string;
   expires_at: string;
   expires_in: number;
+  /** 队员码登录时下发（D-154）；公共口令登录为 null。 */
+  member?: { key: string; name: string } | null;
 }
 
-/** 口令换 1 小时令牌；`auth: false` 因为这一刻还没有令牌。 */
+/** 口令或队员码换 1 小时令牌；`auth: false` 因为这一刻还没有令牌。 */
 export function login(password: string): Promise<LoginResult> {
   return request<LoginResult>('/auth/login', { method: 'POST', body: { password }, auth: false });
 }

@@ -9,9 +9,16 @@ const STORAGE_KEY = 'scouting.auth.v1';
 
 export const AUTH_EVENT = 'scouting-auth-changed';
 
+/** 队员身份（D-154）：用队员码登录时由服务端下发，公共口令登录时为 null。 */
+export interface Identity {
+  key: string;
+  name: string;
+}
+
 export interface AuthState {
   token: string;
   expiresAt: number;
+  member: Identity | null;
 }
 
 /** localStorage 不可用时的内存兜底（到过期为止，刷新页面即需重登）。 */
@@ -36,21 +43,23 @@ export function loadAuth(): AuthState | null {
       window.localStorage.removeItem(STORAGE_KEY);
       return null;
     }
-    return { token: parsed.token, expiresAt: parsed.expiresAt };
+    const member =
+      parsed.member && typeof parsed.member === 'object' && typeof parsed.member.name === 'string'
+        ? { key: String(parsed.member.key ?? ''), name: parsed.member.name }
+        : null;
+    return { token: parsed.token, expiresAt: parsed.expiresAt, member };
   } catch {
     return null;
   }
 }
 
-export function saveAuth(token: string, expiresIn: number): void {
+export function saveAuth(token: string, expiresIn: number, member: Identity | null = null): void {
+  const expiresAt = Date.now() + Math.max(60, expiresIn) * 1000;
   try {
-    window.localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({ token, expiresAt: Date.now() + Math.max(60, expiresIn) * 1000 }),
-    );
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ token, expiresAt, member }));
   } catch {
     // localStorage 被禁用（隐私模式）时退化为「本次会话内有效」：内存兜底
-    memory = { token, expiresAt: Date.now() + Math.max(60, expiresIn) * 1000 };
+    memory = { token, expiresAt, member };
   }
   notify();
 }
@@ -74,4 +83,9 @@ export function authHeaders(): Record<string, string> {
   const auth = loadAuth() ?? memory;
   if (!auth || auth.expiresAt <= Date.now() + 30_000) return {};
   return { Authorization: `Bearer ${auth.token}` };
+}
+
+/** 当前令牌对应的队员身份；公共口令登录或未登录时为 null。 */
+export function getAuthMember(): Identity | null {
+  return loadAuth()?.member ?? null;
 }

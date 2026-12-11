@@ -3,8 +3,9 @@ import { ApiError, login } from '../api/client';
 import { saveAuth } from '../lib/auth';
 
 /**
- * 登录页（D-122）：口令由队内统一发放，输一次换 1 小时令牌。
- * 只显示口令框——账号就是口令本身，现场少一步是一步。
+ * 登录页（D-122 / D-154）：一个输入框，输公共口令或本人的队员码，换 1 小时令牌。
+ * - 队员码登录：身份固定，首页显示"我是：姓名"，填表不用再选名字。
+ * - 公共口令登录：身份不固定，进站后自己选名字（供管理员/临时帮忙用）。
  */
 export function LoginPage() {
   const [password, setPassword] = useState('');
@@ -16,15 +17,15 @@ export function LoginPage() {
     if (busy) return;
     const value = password.trim();
     if (!value) {
-      setError('请先输入队伍口令。');
+      setError('请先输入口令或队员码。');
       return;
     }
     setBusy(true);
     setError('');
     try {
       const result = await login(value);
-      // 存完令牌立刻清空口令输入框，口令不留在页面状态里
-      saveAuth(result.token, result.expires_in);
+      // 存完令牌立刻清空输入框，口令/码不留在页面状态里
+      saveAuth(result.token, result.expires_in, result.member ?? null);
       setPassword('');
     } catch (err) {
       setError(err instanceof ApiError ? err.message : '登录失败，请重试。');
@@ -39,11 +40,14 @@ export function LoginPage() {
       <main className="page-main login-main">
         <div className="login-card">
           <p className="login-kicker">Blue Power · FTC 赛场情报</p>
-          <h1>输入队伍口令</h1>
-          <p className="login-sub">口令由队里统一发放，输一次管 1 小时；手机换成自己的名字后再填表。</p>
+          <h1>输入口令或队员码</h1>
+          <p className="login-sub">
+            队员输自己的队员码，进去后身份固定、填表不用再选名字；公共口令供管理员和临时帮忙用，进去后再选名字。
+            令牌 1 小时有效。
+          </p>
           <form onSubmit={submit}>
             <label className="login-label" htmlFor="login-password">
-              队伍口令
+              口令 / 队员码
             </label>
             <input
               id="login-password"
@@ -53,7 +57,7 @@ export function LoginPage() {
               autoComplete="current-password"
               autoFocus
               value={password}
-              placeholder="例如：我们的机器人最棒"
+              placeholder="队伍口令，或你的 8 位队员码"
               onChange={(event) => {
                 setPassword(event.target.value);
                 if (error) setError('');
@@ -69,7 +73,9 @@ export function LoginPage() {
             </button>
           </form>
           <p className="login-hint">
-            忘了口令或想换一个：让技术负责人双击 <code>deploy\set-password.bat</code> 重置，改完立即生效。
+            忘了公共口令：让技术负责人双击 <code>deploy\set-password.bat</code> 重置。
+            <br />
+            忘了队员码：负责人跑 <code>deploy\member-codes.bat</code> 看全员的码（泄漏了就 <code>--rotate</code> 全员重发）。
           </p>
         </div>
       </main>

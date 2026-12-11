@@ -32,7 +32,7 @@ from ..db.repo import (
     supersede_responses,
 )
 from ..db.rows import response_dict
-from .deps import check_team_key_format, get_ctx, get_db, page_bounds, require_team
+from .deps import check_team_key_format, current_member, get_ctx, get_db, page_bounds, require_team
 from .schemas import RefillRequest, ResponseCreate, ResponsePatch
 
 router = APIRouter(prefix="/api", tags=["responses"])
@@ -239,7 +239,9 @@ def create_response(
             "form_type",
         )
     team_key = require_team(conn, body.team_key)["team_key"]
-    submitter = (body.submitter or "").strip()
+    # D-154：队员码登录后提交人由服务端写死，前端传什么名字都不算数
+    member = current_member(request)
+    submitter = member["name"] if member else (body.submitter or "").strip()
     if not submitter:
         raise ApiError(400, "VALIDATION_ERROR", "submitter（提交人）不能为空", "submitter")
     match_label = (body.match_label or "").strip() or None
@@ -575,7 +577,8 @@ def patch_response(
             "payload 里没有任何字段（PATCH 至少给一个 key，null 表示删除该字段）",
             "payload",
         )
-    edited_by = (body.edited_by or "").strip() or row["submitter"]
+    member = current_member(request)
+    edited_by = member["name"] if member else ((body.edited_by or "").strip() or row["submitter"])
     now = utc_now()
 
     with transaction(conn):
@@ -645,12 +648,15 @@ def refill_response(
     form_type = row["form_type"]
     override = (body.payload if body else None) or {}
     now = utc_now()
+    member = current_member(request)
 
     if form_type == "off_field":
         with transaction(conn):
             # t11：锁内重读，合并基准必须是拿到写锁后的最新 payload（与 PATCH 同因）
             current = get_response_or_404(conn, response_id)
-            submitter = ((body.submitter if body else None) or current["submitter"]).strip() or current["submitter"]
+            submitter = member["name"] if member else (
+                ((body.submitter if body else None) or current["submitter"]).strip() or current["submitter"]
+            )
             old = payload_of(current)
             old_notes = field_notes_of(current)
             flags: list[str] = []
@@ -699,7 +705,9 @@ def refill_response(
     with transaction(conn):
         # t11：新流水同样在锁内重读来源行，避免拿到旧 payload / 旧场次快照
         current = get_response_or_404(conn, response_id)
-        submitter = ((body.submitter if body else None) or current["submitter"]).strip() or current["submitter"]
+        submitter = member["name"] if member else (
+            ((body.submitter if body else None) or current["submitter"]).strip() or current["submitter"]
+        )
         old = payload_of(current)
         old_notes = field_notes_of(current)
         flags = []

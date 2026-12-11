@@ -39,6 +39,14 @@ def auth_path() -> Path:
     return data_root() / "data" / "auth.json"
 
 
+def identities_path() -> Path:
+    """队员登录码文件（D-154）：``data/identities.json``，不入库、不进 git。
+
+    由 ``scripts/member-codes.py`` 生成/轮换；服务端每次登录现读，改码不需要重启。
+    """
+    return data_root() / "data" / "identities.json"
+
+
 def uploads_dir() -> Path:
     """图片原图 + 缩略图目录（按 YYYYMM 分子目录）。"""
     return data_root() / "uploads"

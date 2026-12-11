@@ -589,6 +589,14 @@ select.text-input {
   margin-bottom: 8px;
 }
 
+/* D-154：队员码登录后身份固定，用一个不可编辑的大字块代替下拉框 */
+.member-fixed {
+  margin: 0 0 6px;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+}
+
 .member-picker {
   display: flex;
   flex-direction: column;

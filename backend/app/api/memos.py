@@ -22,12 +22,12 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 
 from ..core.errors import ApiError
 from ..core.logging_setup import log_event
 from ..db.connection import transaction
-from .deps import get_db, require_team
+from .deps import current_member, get_db, require_team
 from .schemas import MemoCreate
 
 router = APIRouter(prefix="/api", tags=["memos"])
@@ -95,10 +95,13 @@ def list_memos(
 @router.post("/memos", status_code=201)
 def create_memo(
     body: MemoCreate,
+    request: Request,
     conn: sqlite3.Connection = Depends(get_db),
 ) -> dict[str, Any]:
     text = _clean_body(body.body)
-    created_by = _clean_created_by(body.created_by)
+    # D-154：队员码登录后"谁记的"由服务端写死
+    member = current_member(request)
+    created_by = member["name"] if member else _clean_created_by(body.created_by)
     team_key = _optional_team_key(body.team_key, conn)
 
     with transaction(conn):

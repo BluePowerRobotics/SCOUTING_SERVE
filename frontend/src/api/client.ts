@@ -25,6 +25,7 @@ import type {
   TeamListResponse,
   TeamPatchResult,
 } from './types';
+import { authHeaders, clearAuth } from '../lib/auth';
 
 /**
  * 所有请求都走相对路径 /api：
@@ -71,6 +72,13 @@ const CODE_MESSAGES: Record<string, string> = {
     '表单题目和服务器配置不一致（可能页面是旧版本）。请刷新页面；仍不行就通知管理员重载配置。',
   MEDIA_TOO_LARGE: '有图片超过 10MB，请压缩或重拍后再传。',
   UNSUPPORTED_MIME: '只支持 JPG / PNG / WebP 图片。',
+  UNAUTHORIZED: '登录已过期或还没登录，请重新输入队伍口令。',
+  AUTH_INVALID_PASSWORD: '口令不对，请重新输入。',
+  AUTH_NOT_CONFIGURED:
+    '服务器还没设置队伍口令。请让技术负责人双击 deploy\\set-password.bat 设一个，再回来登录。',
+  AUTH_RATE_LIMITED: '口令输错次数太多，请等 1 分钟再试。',
+  RATE_LIMITED: '操作太频繁了，请等半分钟再试。',
+  PAYLOAD_TOO_LARGE: '一次提交的数据太大，请分批重试。',
   NETWORK: '网络连接失败，请确认手机还连着热点，然后重试。',
   TIMEOUT: '请求超时。现场网络可能很慢，请稍等几秒再试。',
   NOT_FOUND: '服务器找不到这个功能（可能后端版本较旧），请通知管理员。',
@@ -126,6 +134,8 @@ interface RequestOptions {
   formData?: FormData;
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** 默认带 Bearer 令牌；登录接口本身要 `auth: false`。 */
+  auth?: boolean;
 }
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -142,9 +152,10 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     response = await fetch(`${API_BASE}${path}`, {
       method: options.method ?? 'GET',
       headers: options.formData
-        ? undefined
+        ? { ...(options.auth === false ? {} : authHeaders()) }
         : {
             Accept: 'application/json',
+            ...(options.auth === false ? {} : authHeaders()),
             ...(options.body === undefined ? {} : { 'Content-Type': 'application/json' }),
           },
       body: options.formData ?? (options.body === undefined ? undefined : JSON.stringify(options.body)),
@@ -184,7 +195,10 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   }
 
   if (!response.ok) {
-    throw messageFromBody(body, response.status);
+    const error = messageFromBody(body, response.status);
+    // 令牌过期/被撤销：清掉本地令牌，App 门禁收到事件会自动回到登录页
+    if (error.code === 'UNAUTHORIZED') clearAuth();
+    throw error;
   }
   return body as T;
 }
@@ -196,6 +210,25 @@ function buildQuery(params: Record<string, string | number | undefined>): string
   }
   const text = search.toString();
   return text ? `?${text}` : '';
+}
+
+/* ------------------------------------------------------------------ */
+/* 登录（D-122）                                                        */
+/* ------------------------------------------------------------------ */
+
+export interface LoginResult {
+  token: string;
+  expires_at: string;
+  expires_in: number;
+}
+
+/** 口令换 1 小时令牌；`auth: false` 因为这一刻还没有令牌。 */
+export function login(password: string): Promise<LoginResult> {
+  return request<LoginResult>('/auth/login', { method: 'POST', body: { password }, auth: false });
+}
+
+export function logout(): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>('/auth/logout', { method: 'POST' });
 }
 
 /* ------------------------------------------------------------------ */
@@ -470,8 +503,45 @@ export function getTacticReport(matchLabel?: string | null, signal?: AbortSignal
   return request<TacticReport>(`/report/tactic${suffix}`, { signal, timeoutMs: 15000 });
 }
 
-/** CSV 直接由浏览器下载，不经过 fetch（避免大响应进内存） */
-export const CSV_EXPORT_URL = `${API_BASE}/export/responses.csv`;
+/**
+ * CSV 导出：`<a download>` 带不了 Authorization 头，所以用 fetch 取文本再落盘。
+ * 返回的文本去掉 BOM（落盘时统一补），文件名取 Content-Disposition。
+ */
+export async function fetchResponsesCsv(): Promise<{ filename: string; csv: string }> {
+  const response = await fetch(`${API_BASE}/export/responses.csv`, {
+    headers: { Accept: 'text/csv', ...authHeaders() },
+    credentials: 'same-origin',
+  });
+  if (!response.ok) {
+    let body: unknown = null;
+    try {
+      body = await response.json();
+    } catch {
+      body = null;
+    }
+    const error = messageFromBody(body, response.status);
+    if (error.code === 'UNAUTHORIZED') clearAuth();
+    throw error;
+  }
+  const text = (await response.text()).replace(/^\ufeff/, '');
+  return {
+    filename: filenameFromDisposition(response.headers.get('content-disposition') ?? ''),
+    csv: text,
+  };
+}
+
+function filenameFromDisposition(disposition: string): string {
+  const utf8 = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+  if (utf8) {
+    try {
+      return decodeURIComponent(utf8[1]);
+    } catch {
+      // 落到下面的普通 filename
+    }
+  }
+  const plain = /filename="?([^";]+)"?/i.exec(disposition);
+  return plain ? plain[1] : 'responses.csv';
+}
 
 /* ------------------------------------------------------------------ */
 /* 备忘录（docs/03 §7；只增删不改，无权限）                              */

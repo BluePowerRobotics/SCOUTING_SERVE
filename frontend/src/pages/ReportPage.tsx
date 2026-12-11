@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  CSV_EXPORT_URL,
+  fetchResponsesCsv,
   getForms,
   getReportOverview,
   getReportTeam,
@@ -211,6 +211,7 @@ export function ReportPage() {
   const [category, setCategory] = useState<ReportCategoryFilter>('all');
   const [sort, setSort] = useState<ReportSort | null>(null);
   const [pickError, setPickError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
   const [fieldMap, setFieldMap] = useState<Map<string, FieldDef>>(() => new Map());
   const [drawerTeam, setDrawerTeam] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ src: string; alt: string } | null>(null);
@@ -338,6 +339,16 @@ export function ReportPage() {
     downloadCsv(`报告-当前表-${stamp}.csv`, csv);
   }, [columns, sorted]);
 
+  /** 原始 CSV 也要带令牌，所以走 fetch 而不是 <a href>。 */
+  const handleExportAll = useCallback(() => {
+    if (exporting) return;
+    setExporting(true);
+    fetchResponsesCsv()
+      .then(({ filename, csv }) => downloadCsv(filename, csv))
+      .catch((err) => setPickError(`导出失败：${toUserMessage(err)}`))
+      .finally(() => setExporting(false));
+  }, [exporting]);
+
   const summary = useMemo(() => {
     if (typeof data?.summary === 'string' && data.summary.trim()) return data.summary.trim();
     if (!rows.length) return '数据库里还没有任何队伍观察记录。';
@@ -456,14 +467,15 @@ export function ReportPage() {
           >
             导出当前表（{columns.length} 列）
           </button>
-          <a
+          <button
+            type="button"
             className="btn btn-primary btn-small"
-            href={CSV_EXPORT_URL}
-            download
+            onClick={handleExportAll}
+            disabled={exporting}
             data-testid="csv-export"
           >
-            导出原始 CSV
-          </a>
+            {exporting ? '导出中…' : '导出原始 CSV'}
+          </button>
         </div>
 
         <div className="rpt-filters" role="group" aria-label="按角色筛选">

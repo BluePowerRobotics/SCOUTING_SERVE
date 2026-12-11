@@ -21,7 +21,7 @@ echo [2/2] 启动服务： http://127.0.0.1:8000
 echo.
 echo   - 报告页      http://127.0.0.1:8000/report
 echo   - 队伍列表    http://127.0.0.1:8000/teams
-echo   - 接口文档    http://127.0.0.1:8000/docs
+echo   - 接口状态    http://127.0.0.1:8000/api/health（生产模式默认关闭接口文档）
 echo.
 echo  按 Ctrl+C 停止。这个窗口不能关。
 echo.

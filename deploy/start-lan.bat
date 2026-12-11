@@ -92,12 +92,21 @@ if not exist "frontend\dist\index.html" (
   echo.
 )
 echo 本机看报告： http://127.0.0.1:%PORT%/report
-echo 接口文档：   http://127.0.0.1:%PORT%/docs
+echo 接口状态：   http://127.0.0.1:%PORT%/api/health（生产模式默认关闭接口文档）
 echo.
 echo 正在启动... 这个窗口不能关。按 Ctrl+C 停止。
 echo.
 
 "%PY%" -m uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port %PORT%
+
+rem ---------------------------------------------------------------------------
+rem  6) 退出即删防火墙规则：不留长期开着的端口，免得日后忘关（docs/15 C2）
+rem ---------------------------------------------------------------------------
+netsh advfirewall firewall show rule name="%FW_RULE%" >nul 2>&1
+if not errorlevel 1 (
+  netsh advfirewall firewall delete rule name="%FW_RULE%" >nul 2>&1
+  echo [防火墙] 已删除本次开放的规则 %FW_RULE% 。
+)
 
 echo.
 echo 服务已退出。如果上面有错误信息，请拍照发给队长；也可以先用 deploy\start.bat 本机应急。

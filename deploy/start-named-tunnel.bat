@@ -5,14 +5,23 @@ cd /d "%~dp0"
 
 echo ============================================================
 echo  SCOUTING_SERVE  -  固定域名隧道（Cloudflare Named Tunnel）
-echo  地址永远不变：https://scouting.bluepowerrobotics.org.cn
+echo  地址：https://%DOMAIN%（域名从 tunnel-domain.local.txt 读取）
 echo ============================================================
 echo.
 
 set "LOG=%~dp0..\logs\tunnel-named.log"
 set "TOKENFILE=%~dp0tunnel-token.local.txt"
 set "URLFILE=%~dp0tunnel-url.txt"
-set "DOMAIN=scouting.bluepowerrobotics.org.cn"
+rem B1：真实域名不进公开仓库。把域名写在 deploy\tunnel-domain.local.txt（已被 .gitignore 排除）。
+set "DOMAINFILE=%~dp0tunnel-domain.local.txt"
+set "DOMAIN="
+if exist "%DOMAINFILE%" set /p DOMAIN=<"%DOMAINFILE%"
+if not defined DOMAIN set "DOMAIN=scouting.example.com"
+if "%DOMAIN%"=="scouting.example.com" (
+  echo [提示] 还没填隧道域名：在 deploy\tunnel-domain.local.txt 里写一行你的域名
+  echo        （例如 scouting.example.com，不带 https://），再重新运行本文件。
+  echo.
+)
 
 rem ---- 找 cloudflared：便携 exe 优先，其次 PATH（MSI 安装），最后两个默认安装目录 ----
 set "CF="

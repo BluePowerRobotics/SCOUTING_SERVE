@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import sys
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -85,7 +85,7 @@ def _prune_logs(logs_dir: Path, keep_days: int = LOG_KEEP_DAYS, max_bytes: int =
         cutoff = date.today() - timedelta(days=keep_days)
         for path in list(files):
             try:
-                day = date.strptime(path.stem.removeprefix("app-"), "%Y%m%d")
+                day = datetime.strptime(path.stem.removeprefix("app-"), "%Y%m%d").date()
             except ValueError:
                 continue
             if day < cutoff:

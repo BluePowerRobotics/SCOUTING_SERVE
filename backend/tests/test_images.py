@@ -156,3 +156,24 @@ def test_upload_rejects_over_disk_quota(api, client, monkeypatch):
     assert resp.status_code == 400
     assert resp.json()["error"]["code"] == "MEDIA_TOO_LARGE"
 
+
+
+def test_rejects_forged_image_paths(api, client):
+    """D-126：image 字段只能填本站上传接口写出的路径。
+
+    部署到公网后这是 payload 里唯一能塞任意字符串的入口；前端拿到后会当
+    <img src> 用，所以 `javascript:` / 外链 / 越界路径必须在入库前拒掉。
+    """
+    api.seed_two_teams()
+    created = api.off_field("20001", {"drivetrain": "mecanum"}).json()
+    bad_paths = [
+        "javascript:alert(1)",
+        "https://evil.example/x.jpg",
+        "../secret.jpg",
+        "uploads/197001/deadbeef.jpg",
+        "-- not a path --",
+    ]
+    for bad in bad_paths:
+        resp = client.patch(f"/api/responses/{created['id']}", json={"payload": {"pit_photos": [bad]}})
+        assert resp.status_code == 400, bad
+        assert resp.json()["error"]["code"] == "VALIDATION_ERROR", bad

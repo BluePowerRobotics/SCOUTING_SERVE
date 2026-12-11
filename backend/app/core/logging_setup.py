@@ -9,12 +9,15 @@ from __future__ import annotations
 import json
 import logging
 import sys
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
 LOGGER_NAME = "scouting"
 _DATE_FMT = "%Y-%m-%d %H:%M:%S"
+# A7：日志无限长会慢慢把盘吃光（SQLite 写不进去），所以启动时清一次
+LOG_KEEP_DAYS = 30
+LOG_MAX_BYTES = 1024 * 1024 * 1024  # logs/ 目录总量上限 1GB
 
 
 class DailyFileHandler(logging.Handler):
@@ -72,6 +75,40 @@ class DailyFileHandler(logging.Handler):
 _configured_file: Path | None = None
 
 
+def _prune_logs(logs_dir: Path, keep_days: int = LOG_KEEP_DAYS, max_bytes: int = LOG_MAX_BYTES) -> None:
+    """删 30 天前的按日日志，再把目录总量压到 1GB 以内（从最旧的删起）。
+
+    任何失败都只当没发生：日志清理绝不能挡住服务启动（E-30 的同一原则）。
+    """
+    try:
+        files = sorted(p for p in logs_dir.glob("app-*.log") if p.is_file())
+        cutoff = date.today() - timedelta(days=keep_days)
+        for path in list(files):
+            try:
+                day = date.strptime(path.stem.removeprefix("app-"), "%Y%m%d")
+            except ValueError:
+                continue
+            if day < cutoff:
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+                files.remove(path)
+
+        total = sum(p.stat().st_size for p in files if p.exists())
+        for path in files:  # files 已按文件名（=日期）升序，最旧的在前面
+            if total <= max_bytes:
+                break
+            try:
+                size = path.stat().st_size
+                path.unlink()
+                total -= size
+            except OSError:
+                continue
+    except OSError:
+        return
+
+
 def configure_logging(logs_dir: Path, level: int = logging.INFO) -> Path:
     """初始化根日志：文件（按日）+ stderr。重复调用会复用同一文件。"""
     global _configured_file
@@ -86,6 +123,7 @@ def configure_logging(logs_dir: Path, level: int = logging.INFO) -> Path:
         logger.removeHandler(handler)
 
     formatter = logging.Formatter("%(asctime)s %(levelname)s %(message)s", _DATE_FMT)
+    _prune_logs(logs_dir)
     file_handler = DailyFileHandler(logs_dir)
     file_handler.setFormatter(formatter)
     logger.addHandler(file_handler)

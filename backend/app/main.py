@@ -192,6 +192,21 @@ class SPAStaticFiles(StaticFiles):
         raise StarletteHTTPException(status_code=404, detail="前端尚未构建（frontend/dist 不存在）")
 
 
+class _UploadsStaticFiles(StaticFiles):
+    """现场照片直出（A9/A10）：文件名是 uuid，不可枚举；显式长缓存 + 禁收录。
+
+    用户批准图片不做鉴权（"保证流畅看图即可"），所以这里只加两件事：
+    让浏览器缓存一年（比赛现场加载快），以及告诉搜索引擎别收录。
+    """
+
+    async def get_response(self, path: str, scope):  # type: ignore[no-untyped-def]
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        response.headers["X-Robots-Tag"] = "noindex, nofollow"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+
 def create_app() -> FastAPI:
     env = _resolve_env()
     production = env != "dev"
@@ -276,7 +291,7 @@ def create_app() -> FastAPI:
     # 图片：运行时目录，按 /uploads/<YYYYMM>/<uuid>.jpg 直出
     media_dir = uploads_dir()
     media_dir.mkdir(parents=True, exist_ok=True)
-    app.mount("/uploads", StaticFiles(directory=str(media_dir), check_dir=False), name="uploads")
+    app.mount("/uploads", _UploadsStaticFiles(directory=str(media_dir), check_dir=False), name="uploads")
 
     dist = frontend_dist()
     if dist.exists() and (dist / "index.html").exists():

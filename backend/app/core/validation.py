@@ -22,10 +22,15 @@ tap_dots 的 ``[[x,y],...]``），写库前一律归一化成上面的契约形�
 from __future__ import annotations
 
 import math
+import re
 from typing import Any
 
 from .config_store import ConfigStore
 from .errors import ApiError
+
+# image 字段只认上传接口写出的路径：uploads/<YYYYMM>/<32位hex>[_thumb].jpg
+# （与 core/images.py: store_upload 的落盘格式一一对应；D-126）
+_IMAGE_REL_PATH_RE = re.compile(r"^uploads/\d{6}/[0-9a-f]{32}(?:_thumb)?\.jpg$")
 
 # docs/04 §13.1 / 契约 §10.2：每题补充文字单条上限（字符数）。
 FIELD_NOTE_MAX_LENGTH = 2000
@@ -225,12 +230,22 @@ def _validate_value(field_def: dict[str, Any], value: Any, flags: list[str]) -> 
         return value
 
     if ftype == "image":
-        # 图片走后端专用接口：这里只接受已上传的相对路径（字符串或数组）
-        if isinstance(value, str):
-            return [value]
-        if isinstance(value, list) and all(isinstance(i, str) for i in value):
-            return value
-        raise ApiError(400, "VALIDATION_ERROR", f"字段「{label}」需要图片相对路径字符串或数组", key)
+        # 图片走后端专用接口：这里只接受已上传的相对路径（字符串或数组）。
+        # 部署到公网后这条字段是唯一能往库里塞字符串的自由入口，必须收窄成
+        # 上传接口实际写出的格式（core/images.py: store_upload），否则前端
+        # 拿到什么就会被当成 <img src> / 外链用。
+        paths = value if isinstance(value, list) else [value] if isinstance(value, str) else None
+        if paths is None or not all(isinstance(i, str) for i in paths):
+            raise ApiError(400, "VALIDATION_ERROR", f"字段「{label}」需要图片相对路径字符串或数组", key)
+        bad = [p for p in paths if not _IMAGE_REL_PATH_RE.match(p)]
+        if bad:
+            raise ApiError(
+                400,
+                "VALIDATION_ERROR",
+                f"字段「{label}」的图片路径不合法：{bad[0][:80]}（只能是本站上传接口写出的路径）",
+                key,
+            )
+        return paths
 
     if ftype == "path_list":
         return _validate_path_list(field_def, value, flags)

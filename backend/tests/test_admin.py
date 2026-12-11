@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import sqlite3
 
@@ -74,12 +75,15 @@ def test_backup_creates_verified_snapshot(api, client):
 
     from pathlib import Path
 
-    backup_dir = Path(body["backup_dir"])
+    # A6：接口只回相对路径（不暴露服务器磁盘布局），测试自己拼回运行时目录
+    backup_dir = client.runtime_root / body["backup_dir"]
     assert backup_dir.is_dir()
-    snapshot = Path(body["db_path"])
+    snapshot = client.runtime_root / body["db_path"]
     assert snapshot.exists() and snapshot.name == "scouting.db"
-    assert Path(body["uploads_tar"]).exists()
+    assert (client.runtime_root / body["uploads_tar"]).exists()
     assert (backup_dir / "manifest.json").exists()
+    manifest = json.loads((backup_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["sha256"]["scouting.db"] and manifest["sha256"]["uploads.tar"]
 
     # 快照必须能独立打开并查到同样的数据
     conn = sqlite3.connect(snapshot)
@@ -98,4 +102,4 @@ def test_backup_twice_makes_distinct_dirs(api, client):
     from pathlib import Path
 
     for item in (first, second):
-        assert Path(item["db_path"]).exists()
+        assert (client.runtime_root / item["db_path"]).exists()

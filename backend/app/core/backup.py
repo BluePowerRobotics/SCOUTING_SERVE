@@ -3,25 +3,40 @@
 一次备份 = ``backups/<YYYYMMDD-HHMMSS>/`` 下的
   - ``scouting.db``（VACUUM INTO，快照一致、无 -wal 依赖）
   - ``uploads.tar``（全部现场照片，原样打包）
-  - ``manifest.json``（时间、schema_ver、config_ver、计数，现场肉眼可核对）
+  - ``manifest.json``（时间、schema_ver、config_ver、计数、sha256，现场肉眼可核对）
 
 **备份完必须真的打开快照数一遍行数**——D-105 的教训是"生成了文件但不可用"。
+
+公网部署后的三条加固（docs/15 的 A6）：
+
+- **先看剩盘再动手**：备份本身要占 db+uploads 大小的空间，剩盘不足时直接拒绝，
+  不要备份到一半把盘写满、连 SQLite 都写不进去。
+- **manifest 带 sha256**：拷到 U 盘/网盘后能自证没抄坏。
+- **响应只回相对路径**：接口不再告诉任何人服务器磁盘的绝对布局。
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import sqlite3
 import tarfile
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from .errors import ApiError
+from .images import uploads_total_bytes
 from .logging_setup import log_event
 
-KEEP_LOCAL_BACKUPS = 7
+# 本地滚动保留：最近 8 份全留（覆盖 8 天连续备份），另外最近 30 天每天的第一份也留
+KEEP_LOCAL_BACKUPS = 8
+KEEP_DAILY_FIRST_DAYS = 30
+# 备份前的剩盘门槛：预计占用（db+uploads）的 2 倍，再加 100MB 余量
+FREE_SPACE_FACTOR = 2
+FREE_SPACE_MARGIN_BYTES = 100 * 1024 * 1024
+HASH_CHUNK_BYTES = 1024 * 1024
 
 
 def _unique_dir(backups_dir: Path) -> Path:
@@ -32,6 +47,30 @@ def _unique_dir(backups_dir: Path) -> Path:
         target = backups_dir / f"{stamp}-{index}"
         index += 1
     return target
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(HASH_CHUNK_BYTES), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _check_free_space(backups_dir: Path, db_file: Path, uploads_dir: Path) -> int:
+    """剩盘不够就拒绝（返回当前剩余字节，写进 manifest）。"""
+    estimated = db_file.stat().st_size + uploads_total_bytes(uploads_dir)
+    needed = estimated * FREE_SPACE_FACTOR + FREE_SPACE_MARGIN_BYTES
+    free = shutil.disk_usage(backups_dir).free
+    if free < needed:
+        raise ApiError(
+            500,
+            "BACKUP_NO_SPACE",
+            f"磁盘剩余空间不足：还剩 {free // (1024 * 1024)}MB，"
+            f"本次备份预计需要约 {needed // (1024 * 1024)}MB。"
+            "请先把旧备份拷到 U 盘/网盘再删掉一些，或清理 uploads/ 里的旧图。",
+        )
+    return free
 
 
 def perform_backup(
@@ -46,6 +85,7 @@ def perform_backup(
     """执行一次备份，返回接口响应体。失败抛 ApiError(500, BACKUP_FAILED)。"""
     try:
         backups_dir.mkdir(parents=True, exist_ok=True)
+        free_before = _check_free_space(backups_dir, db_file, uploads_dir)
         target = _unique_dir(backups_dir)
         target.mkdir(parents=True, exist_ok=False)
         snapshot = target / "scouting.db"
@@ -69,6 +109,12 @@ def perform_backup(
             "uploads_bytes": uploads_bytes,
             "tables": table_counts,
             "verified": True,
+            "sha256": {
+                "scouting.db": _sha256(snapshot),
+                "uploads.tar": _sha256(uploads_tar),
+            },
+            "disk_free_bytes": free_before,
+            "retention": {"keep_newest": keep, "daily_first_days": KEEP_DAILY_FIRST_DAYS},
         }
         (target / "manifest.json").write_text(
             json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -76,16 +122,18 @@ def perform_backup(
         pruned = _prune(backups_dir, keep)
         log_event(
             "backup_ok",
-            backup_dir=str(target),
+            backup_dir=target.name,
             db_bytes=manifest["db_bytes"],
             uploads_bytes=uploads_bytes,
             response_count=response_count,
             pruned=[p.name for p in pruned],
         )
+        # 只回相对位置：不暴露服务器磁盘的绝对路径（接口在公网上）
+        rel_dir = f"backups/{target.name}"
         return {
-            "backup_dir": str(target),
-            "db_path": str(snapshot),
-            "uploads_tar": str(uploads_tar),
+            "backup_dir": rel_dir,
+            "db_path": f"{rel_dir}/scouting.db",
+            "uploads_tar": f"{rel_dir}/uploads.tar",
             "db_bytes": manifest["db_bytes"],
             "uploads_bytes": uploads_bytes,
             "verified": True,
@@ -125,13 +173,35 @@ def _verify_snapshot(snapshot: Path) -> tuple[int, dict[str, int]]:
         conn.close()
 
 
-def _prune(backups_dir: Path, keep: int) -> list[Path]:
-    """只留最近 N 份（D-105：本地滚 7 份，其余靠人工拷 U 盘）。"""
+def _prune(backups_dir: Path, keep: int, daily_days: int = KEEP_DAILY_FIRST_DAYS) -> list[Path]:
+    """滚动保留：最近 keep 份 + 最近 daily_days 天每天的第一份。
+
+    目录名是 ``YYYYMMDD-HHMMSS``，天然可按名字排序。删不掉的旧目录不影响本次备份。
+    """
     if keep <= 0:
         return []
     candidates = sorted(p for p in backups_dir.iterdir() if p.is_dir() and (p / "scouting.db").exists())
+    if not candidates:
+        return []
+
+    protected = set(candidates[-keep:])
+    cutoff = datetime.now() - timedelta(days=daily_days)
+    seen_days: set[str] = set()
+    for candidate in candidates:
+        day = candidate.name[:8]
+        try:
+            day_date = datetime.strptime(day, "%Y%m%d")
+        except ValueError:
+            continue
+        if day_date < cutoff or day in seen_days:
+            continue
+        seen_days.add(day)
+        protected.add(candidate)
+
     pruned: list[Path] = []
-    for old in candidates[:-keep]:
+    for old in candidates:
+        if old in protected:
+            continue
         try:
             shutil.rmtree(old)
             pruned.append(old)

@@ -113,6 +113,32 @@ interface ScheduleMatch {
   match_no?: number | null;
   scheduled_at?: string | null;
   status?: string | null;
+  /** D-145：一场固定四支队，赛程里带回来做「队号 ↔ 场次」联动。 */
+  red_1?: string | null;
+  red_2?: string | null;
+  blue_1?: string | null;
+  blue_2?: string | null;
+}
+
+/** D-145：这场赛填了队号的四个位置（空位是预选赛常态，不算错）。 */
+function matchSlotKeys(item: ScheduleMatch | undefined): string[] {
+  if (!item) return [];
+  return [item.red_1, item.red_2, item.blue_1, item.blue_2].filter(
+    (key): key is string => typeof key === 'string' && key.trim() !== '',
+  );
+}
+
+/** 把「红1 19725 · 蓝1 20001」拼给提示语用；空位显示「空」，方便队员核对整场阵容。 */
+function describeMatchLineup(item: ScheduleMatch): string {
+  const slots: Array<[string, string | null | undefined]> = [
+    ['红1', item.red_1],
+    ['红2', item.red_2],
+    ['蓝1', item.blue_1],
+    ['蓝2', item.blue_2],
+  ];
+  return slots
+    .map(([slot, key]) => `${slot} ${typeof key === 'string' && key.trim() ? key : '空'}`)
+    .join(' · ');
 }
 
 function pickCurrentMatch(matches: ScheduleMatch[]): ScheduleMatch | null {
@@ -357,6 +383,63 @@ export function FormPage({ formType }: FormPageProps) {
   /* 当前场次：所有 Hook 必须放在任何提前 return 之前（React #310）。 */
   const currentMatch = useMemo(() => pickCurrentMatch(matchItems), [matchItems]);
 
+  /* ---------------- 队号 ↔ 场次联动（D-145） ----------------
+   * 每场固定四支队、每队固定几场：填了队号就只列它打的场，选到场次就只列这场四支队；
+   * 提交前再拦一次（服务端同样校验），从两头堵住「幽灵比赛」。
+   * 赛程没导入 / 这场位置全空时不做任何过滤，保住降级路径。
+   */
+  const matchLinkage = useMemo(() => {
+    const teamMatches = new Map<string, string[]>();
+    let matchesWithLineup = 0;
+    for (const item of matchItems) {
+      const slots = matchSlotKeys(item);
+      if (slots.length > 0) matchesWithLineup += 1;
+      for (const key of slots) {
+        const list = teamMatches.get(key) ?? [];
+        if (!list.includes(item.match_label)) list.push(item.match_label);
+        teamMatches.set(key, list);
+      }
+    }
+    const trimmedTeam = teamKey.trim();
+    const team = /^\d{4,5}$/.test(trimmedTeam) ? trimmedTeam : '';
+    const teamLabels = team ? (teamMatches.get(team) ?? []) : [];
+    const picked = matchItems.find((item) => item.match_label === matchLabel);
+    const pickedSlots = matchSlotKeys(picked);
+    return {
+      scheduleHasLineup: matchesWithLineup > 0,
+      team,
+      teamLabels,
+      picked,
+      pickedSlots,
+      // 队号已定 → 场次下拉只留它打的场（战术组/手输场次单独处理）
+      visibleMatches:
+        team && teamLabels.length > 0
+          ? matchItems.filter((item) => teamLabels.includes(item.match_label))
+          : matchItems,
+      teamOutsideMatch: Boolean(team) && pickedSlots.length > 0 && !pickedSlots.includes(team),
+      matchOutsideTeam:
+        Boolean(team) && teamLabels.length > 0 && Boolean(picked) && !teamLabels.includes(matchLabel),
+    };
+  }, [matchItems, matchLabel, teamKey]);
+
+  /* 场次定了就只给这场四支队；位置空的（数据没同步）仍回退到全量名单。 */
+  const teamsForPicker = useMemo(() => {
+    if (formType !== 'on_field' || matchLinkage.pickedSlots.length === 0) return teams;
+    const byKey = new Map(teams.map((team) => [team.team_key, team]));
+    return matchLinkage.pickedSlots.map(
+      (key): Team =>
+        byKey.get(key) ?? {
+          team_key: key,
+          team_name: null,
+          city: null,
+          organization: null,
+          is_ally: null,
+          is_rival: null,
+          note: null,
+        },
+    );
+  }, [formType, matchLinkage.pickedSlots, teams]);
+
   /* ---------------- 队伍名单（加载失败退化为手输） ---------------- */
   useEffect(() => {
     let alive = true;
@@ -417,6 +500,19 @@ export function FormPage({ formType }: FormPageProps) {
     if (matchItems.some((item) => item.match_label === matchLabel)) return;
     setMatchLabel(pickCurrentMatch(matchItems)?.match_label ?? '');
   }, [formType, matchItems, matchLabel, matchMode]);
+
+  /* D-145：先填了队号、当前场次又不是这支队打的 → 自动落到它打过的场（优先当前/最近一场） */
+  useEffect(() => {
+    if (formType !== 'on_field' || matchMode !== 'select') return;
+    if (!matchLinkage.team || matchLinkage.teamLabels.length === 0) return;
+    if (!matchLabel || matchLabel === '战术组') return;
+    if (matchLinkage.teamLabels.includes(matchLabel)) return;
+    const candidates = matchItems.filter((item) =>
+      matchLinkage.teamLabels.includes(item.match_label),
+    );
+    if (candidates.length === 0) return;
+    setMatchLabel(pickCurrentMatch(candidates)?.match_label ?? candidates[0].match_label);
+  }, [formType, matchMode, matchItems, matchLabel, matchLinkage]);
 
   /* ---------------- 赛前观察：打开即载入前人档案（D-044 / D-074） ---------------- */
   useEffect(() => {
@@ -624,6 +720,14 @@ export function FormPage({ formType }: FormPageProps) {
     if (formType === 'on_field' && !matchLabel.trim()) {
       return '赛中观察必须填场次名（例如「Q3」「练习赛2」「战术组」）。';
     }
+    // D-145：队号必须真在这场里 —— 服务端会再拦一次，这里先给即时反馈，省一次往返
+    if (formType === 'on_field' && matchLabel.trim() && matchLabel.trim() !== '战术组') {
+      const picked = matchItems.find((item) => item.match_label === matchLabel.trim());
+      const slots = matchSlotKeys(picked);
+      if (picked && slots.length > 0 && !slots.includes(team)) {
+        return `场次「${picked.match_label}」没有队号 ${team}：这场是 ${describeMatchLineup(picked)}。请核对队号或场次。`;
+      }
+    }
 
     for (const field of fields) {
       // 联动隐藏的题（docs/03 §10.1 hidden_when）：不校验、不提交，用户看不到就不该被拦
@@ -671,7 +775,7 @@ export function FormPage({ formType }: FormPageProps) {
     if (oversize) return `「${oversize.name}」超过 10MB，请压缩或重拍后再传。`;
 
     return null;
-  }, [member, teamKey, formType, matchLabel, fields, values, images]);
+  }, [member, teamKey, formType, matchLabel, matchItems, fields, values, images]);
 
   const runUpload = useCallback(async (id: number, files: File[]) => {
     if (files.length === 0) return;
@@ -1192,7 +1296,7 @@ export function FormPage({ formType }: FormPageProps) {
             队号 <span className="required-tag">必填</span>
           </label>
           <TeamPicker
-            teams={teams}
+            teams={teamsForPicker}
             loading={teamsLoading}
             error={teamsError}
             value={teamKey}
@@ -1201,6 +1305,24 @@ export function FormPage({ formType }: FormPageProps) {
             onRetry={() => setTeamsNonce((n) => n + 1)}
             onMark={handleMarkTeam}
           />
+
+          {/* D-145：队号 ↔ 场次互锁。先选场次→队伍下拉只剩这四支；先填队号→场次下拉只剩它打的场。 */}
+          {formType === 'on_field' && matchLinkage.pickedSlots.length > 0 ? (
+            <p className="field-hint" data-testid="team-match-hint">
+              本场四支队：{describeMatchLineup(matchLinkage.picked as ScheduleMatch)}
+              {matchLinkage.scheduleHasLineup ? '（队伍下拉只列这四支）' : ''}
+            </p>
+          ) : formType === 'on_field' && !matchLinkage.scheduleHasLineup ? (
+            <p className="field-hint" data-testid="team-match-hint">
+              赛程还没带四队阵容：队号下拉暂不按场次过滤，导入赛程后自动联动。
+            </p>
+          ) : null}
+          {matchLinkage.teamOutsideMatch ? (
+            <p className="field-error" data-testid="team-match-mismatch">
+              场次「{matchLabel}」里没有队号 {matchLinkage.team}：这场的四支队是{' '}
+              {describeMatchLineup(matchLinkage.picked as ScheduleMatch)}。请核对队号或场次。
+            </p>
+          ) : null}
 
           {formType === 'on_field' ? (
             <div className="match-label-field">
@@ -1227,7 +1349,7 @@ export function FormPage({ formType }: FormPageProps) {
                 }}
               >
                 <option value="">请选择场次（没导入赛程可选手输）</option>
-                {matchItems.map((item) => (
+                {matchLinkage.visibleMatches.map((item) => (
                   <option key={item.match_label} value={item.match_label}>
                     {formatMatchOption(item, currentMatch?.match_label)}
                   </option>
@@ -1259,9 +1381,16 @@ export function FormPage({ formType }: FormPageProps) {
                   {matchLabel !== currentMatch.match_label ? '（已改选其它场次）' : ''}
                 </p>
               ) : null}
+              {matchLinkage.team && matchLinkage.teamLabels.length > 0 ? (
+                <p className="field-hint" data-testid="match-filter-hint">
+                  已按队号 {matchLinkage.team} 只列它参加的 {matchLinkage.teamLabels.length} 场；
+                  清空队号可看全部场次。
+                </p>
+              ) : null}
               <p className="field-hint">
                 按「本场结束 = 下一场开始前 10 秒」自动推进；手输的场次必须是赛程里已有的
-                （队内演练填「战术组」；赛程没导入时才会放行任意场次名）。
+                （队内演练填「战术组」；赛程没导入时才会放行任意场次名）。队号与场次会互相过滤，
+                提交时也会核对这支队是否真在这场里。
               </p>
             </div>
           ) : null}

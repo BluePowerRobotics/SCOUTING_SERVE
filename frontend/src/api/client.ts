@@ -357,6 +357,11 @@ export interface ScheduleMatchItem {
   match_no?: number | null;
   scheduled_at?: string | null;
   status?: string | null;
+  /** D-145：这场赛的四支队（红1/红2/蓝1/蓝2），用于「队号 ↔ 场次」联动筛选。 */
+  red_1?: string | null;
+  red_2?: string | null;
+  blue_1?: string | null;
+  blue_2?: string | null;
 }
 
 export async function getScheduleMatches(limit = 500): Promise<ScheduleMatchItem[]> {
@@ -375,6 +380,11 @@ export async function getScheduleMatches(limit = 500): Promise<ScheduleMatchItem
         match_no: typeof record.match_no === 'number' ? record.match_no : null,
         scheduled_at: typeof record.scheduled_at === 'string' ? record.scheduled_at : null,
         status: typeof record.status === 'string' ? record.status : null,
+        // D-145：赛程里这场的四支队，前端据此把「队号 ↔ 场次」两个下拉互相过滤。
+        red_1: typeof record.red_1 === 'string' ? record.red_1 : null,
+        red_2: typeof record.red_2 === 'string' ? record.red_2 : null,
+        blue_1: typeof record.blue_1 === 'string' ? record.blue_1 : null,
+        blue_2: typeof record.blue_2 === 'string' ? record.blue_2 : null,
       };
     })
     .filter((item): item is ScheduleMatchItem => item !== null);

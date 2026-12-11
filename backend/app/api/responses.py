@@ -172,6 +172,53 @@ def _require_known_match_label(conn: sqlite3.Connection, match_label: str) -> No
     )
 
 
+def _match_lineup(conn: sqlite3.Connection, match_label: str) -> list[tuple[str, str]]:
+    """这场赛的四支队：[(位置, 队号)]，空位不返回；场次不认识返回 []。"""
+    row = conn.execute(
+        "SELECT red_1, red_2, blue_1, blue_2 FROM event_match WHERE match_label = ?",
+        (match_label,),
+    ).fetchone()
+    if row is None:
+        return []
+    return [
+        (slot, value)
+        for slot, value in (
+            ("红1", row["red_1"]),
+            ("红2", row["red_2"]),
+            ("蓝1", row["blue_1"]),
+            ("蓝2", row["blue_2"]),
+        )
+        if value
+    ]
+
+
+def _require_match_participant(conn: sqlite3.Connection, match_label: str, team_key: str) -> None:
+    """队号必须真在这场里（D-145）：一场固定四支队，防止「幽灵比赛」。
+
+    赛程里查得到这一场、且至少填了一个位置时，队号必须是四个位置之一；
+    否则这条记录会挂在队号根本没打过的场次上，报告和战术简报都会跟着错。
+    两种数据不完整的情况放行（宁可少拦，不能在场上把人卡死）：
+    - 赛程还没导入：`_require_known_match_label` 已经放行任意场次；
+    - 这一场四个位置全空：导入时队伍库还没同步，没法判断。
+    「战术组」是队内演练的虚拟场次，不参与配对校验。
+    """
+    if match_label == TACTICS_MATCH_LABEL:
+        return
+    lineup = _match_lineup(conn, match_label)
+    if not lineup:
+        return
+    if any(value == team_key for _, value in lineup):
+        return
+    detail = " / ".join(f"{slot} {value}" for slot, value in lineup)
+    raise ApiError(
+        400,
+        "VALIDATION_ERROR",
+        f"场次「{match_label}」里没有队号 {team_key}：这场参赛的是 {detail}。"
+        "请核对队号与场次；队内演练请选「战术组」",
+        "team_key",
+    )
+
+
 # ---------------------------------------------------------------------- POST /responses
 @router.post("/responses", status_code=201)
 def create_response(
@@ -200,6 +247,7 @@ def create_response(
         raise ApiError(400, "VALIDATION_ERROR", "现场记录必须先选场次（match_label）", "match_label")
     if form_type == "on_field" and match_label is not None:
         _require_known_match_label(conn, match_label)
+        _require_match_participant(conn, match_label, team_key)
 
     clean, flags = validate_payload(ctx.config, form_type, body.payload)
     if form_type == "on_field" and not clean:

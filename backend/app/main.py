@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
+from collections.abc import Iterable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator, Any
@@ -170,9 +171,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 class SPAStaticFiles(StaticFiles):
-    """托管 frontend/dist；找不到的 GET（非 /api/）回落到 index.html，前端路由才不会 404。"""
+    """托管 frontend/dist；找不到的 GET（非 /api/）回落到 index.html，前端路由才不会 404。
+
+    ``hidden`` 里的路径（生产模式下的 /docs、/redoc、/openapi.json）必须真的 404，
+    不能再被 SPA 回落成 index.html——否则扫描器虽然拿不到 schema，仍会看到 "200 有东西"，
+    而用户按文档验证时会被误导（A1/D-146）。
+    """
+
+    def __init__(self, *args, hidden: Iterable[str] = (), **kwargs):  # type: ignore[no-untyped-def]
+        super().__init__(*args, **kwargs)
+        self._hidden = {item.replace("\\", "/").strip("/") for item in hidden}
 
     async def get_response(self, path: str, scope):  # type: ignore[no-untyped-def]
+        # Windows 下 StaticFiles.get_path() 会把分隔符换成反斜杠，先统一再比对。
+        if path.replace("\\", "/").strip("/") in self._hidden:
+            raise StarletteHTTPException(status_code=404, detail="接口文档在生产模式已关闭")
         try:
             response = await super().get_response(path, scope)
         except StarletteHTTPException as exc:
@@ -184,7 +197,8 @@ class SPAStaticFiles(StaticFiles):
         return response
 
     def _fallback(self, path: str):
-        if path.startswith(("api/", "uploads/")):
+        normalized = path.replace("\\", "/").strip("/")
+        if normalized.startswith(("api/", "uploads/")) or normalized in ("api", "uploads"):
             raise StarletteHTTPException(status_code=404, detail="接口不存在")
         index = Path(self.directory) / "index.html"
         if index.exists():
@@ -295,7 +309,12 @@ def create_app() -> FastAPI:
 
     dist = frontend_dist()
     if dist.exists() and (dist / "index.html").exists():
-        app.mount("/", SPAStaticFiles(directory=str(dist), html=True), name="frontend")
+        hidden_docs = {"docs", "docs/oauth2-redirect", "redoc", "openapi.json"} if production else ()
+        app.mount(
+            "/",
+            SPAStaticFiles(directory=str(dist), html=True, hidden=hidden_docs),
+            name="frontend",
+        )
         print(f"[startup] frontend = {dist}（已托管静态文件）", flush=True)
     else:
         print(f"[startup] frontend = {dist}（不存在，只提供 API；前端构建后重启即可）", flush=True)

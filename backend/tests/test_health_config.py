@@ -119,3 +119,10 @@ def test_unknown_route_returns_json_error(client):
     assert resp.status_code == 404
     body = resp.json()
     assert body["error"]["code"]
+
+def test_prod_hides_api_docs(client):
+    """生产模式（默认）下 /docs 与 /openapi.json 必须真的 404，不能被 SPA 回落到 index.html。"""
+    assert client.get("/api/health").status_code == 200
+    for path in ("/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"):
+        response = client.get(path, follow_redirects=False)
+        assert response.status_code == 404, (path, response.status_code)

@@ -2,6 +2,9 @@
 
 把「能不能上场」需要的自检结果一次性摊开：DB、schema_ver、config_ver、
 SQLite 能力（json1 / WAL / VACUUM INTO）、时钟漂移。
+
+A2：这是公网不需要登录就能打的端点，所以只给布尔能力与版本号，
+不吐 sqlite 具体版本、不吐运行环境名、不把数据库异常原文回给浏览器。
 """
 
 from __future__ import annotations
@@ -12,6 +15,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from ..core.clock import clock_drift_seconds
+from ..core.logging_setup import log_event
 from ..core.timeutil import local_iso_now
 from ..db.connection import connection
 from ..db.schema import read_app_config
@@ -28,12 +32,14 @@ def health(request: Request) -> JSONResponse:
             conn.execute("SELECT 1").fetchone()
             config_row = read_app_config(conn)
     except sqlite3.Error as exc:
+        # 异常原文进日志，浏览器只看得到固定文案
+        log_event("health_db_error", error=str(exc))
         return JSONResponse(
             status_code=503,
             content={
                 "status": "error",
                 "db": "error",
-                "message": f"数据库不可用：{exc}",
+                "message": "数据库不可用，请稍后重试；持续失败请联系技术负责人查看服务器日志",
                 "time": local_iso_now(),
             },
         )
@@ -46,12 +52,10 @@ def health(request: Request) -> JSONResponse:
         # 设置项（PATCH /api/config/settings）也会改 app_config.config_ver，
         # 这里读库才能与 /api/config/forms、备份清单保持同一版本口径。
         "config_ver": config_row.get("config_ver") or ctx.config.config_ver,
-        "sqlite_version": ctx.capability.get("sqlite_version"),
         "json1": bool(ctx.capability.get("json1")),
         "wal": bool(ctx.capability.get("wal")),
         "vacuum_into": bool(ctx.capability.get("vacuum_into")),
         "clock_drift_seconds": clock_drift_seconds(),
         "time": local_iso_now(),
-        "env": ctx.env,
     }
     return JSONResponse(content=payload)

@@ -167,15 +167,25 @@ def parse_matches_csv(data: bytes) -> tuple[list[dict[str, Any]], list[dict[str,
 
 
 # ---------------------------------------------------------------------- 导出
+# A8：CSV 公式注入——以 = + - @ 或制表/回车开头的文本，Excel/WPS 打开会当公式执行。
+_DANGEROUS_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
 def cell(value: Any) -> str:
-    """把库里的 JSON 值转成 Excel 里可读的单元格文本（不写 0/空 伪造未观察）。"""
+    """把库里的 JSON 值转成 Excel 里可读的单元格文本（不写 0/空 伪造未观察）。
+
+    A8：疑似公式开头一律前置单引号，让它按纯文本显示（导出后不能触发公式）。
+    """
     if value is None:
         return ""
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, (list, dict)):
         return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-    return str(value)
+    text = str(value)
+    if text.startswith(_DANGEROUS_PREFIXES):
+        return "'" + text
+    return text
 
 
 def build_csv(headers: list[str], rows: list[list[Any]]) -> bytes:

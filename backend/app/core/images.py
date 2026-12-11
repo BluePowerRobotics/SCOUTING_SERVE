@@ -31,6 +31,14 @@ QUALITY_LADDER = (82, 70, 60)
 JPEG_QUALITY = 82
 THUMB_QUALITY = 75
 
+# A5：显式设像素上限，挡住「一张 3 万×3 万」的压缩炸弹（解码要几个 GB 内存，
+# 会直接把 Windows 小主机拖死）。4000 万像素对赛场大图足够。
+MAX_IMAGE_PIXELS = 40_000_000  # ≈ 8000×5000
+Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
+
+# A5：uploads/ 总量配额。磁盘被刷满时 SQLite 会写不进去，比赛当场就废了。
+MAX_UPLOADS_BYTES = 5 * 1024**3  # 5GB
+
 _HEIC_BRANDS = {
     b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1", b"heif", b"avif",
 }
@@ -93,6 +101,13 @@ def process_image(data: bytes, filename: str | None = None, mime: str | None = N
     check_upload(data, filename, mime)
     try:
         with Image.open(io.BytesIO(data)) as opened:
+            if opened.width * opened.height > MAX_IMAGE_PIXELS:
+                raise ApiError(
+                    400,
+                    "MEDIA_TOO_LARGE",
+                    f"图片像素 {opened.width}×{opened.height} 超过 4000 万像素上限，请先在手机相册里缩小",
+                    "files",
+                )
             opened.load()
             image = ImageOps.exif_transpose(opened) or opened
             if image.mode in ("RGBA", "LA", "P", "PA"):
@@ -105,6 +120,8 @@ def process_image(data: bytes, filename: str | None = None, mime: str | None = N
                 image = image.convert("RGB")
             else:
                 image = image.copy()
+    except Image.DecompressionBombError as exc:
+        raise ApiError(400, "MEDIA_TOO_LARGE", "图片像素过大（疑似压缩炸弹），请缩小后再上传", "files") from exc
     except UnidentifiedImageError as exc:
         raise ApiError(400, "IMAGE_INVALID", "这个文件不是可识别的图片（JPEG/PNG/WebP）", "files") from exc
     except OSError as exc:
@@ -200,3 +217,16 @@ def uploads_abs(uploads_dir: Path, rel_path: str) -> Path:
     if root != candidate and root not in candidate.parents:
         raise ApiError(404, "NOT_FOUND", "图片路径非法")
     return candidate
+
+
+def uploads_total_bytes(uploads_dir: Path) -> int:
+    """uploads/ 已占字节数（A5 配额检查用；按 jpg 计，站内只会写 jpg）。"""
+    total = 0
+    if not uploads_dir.is_dir():
+        return 0
+    for path in uploads_dir.rglob("*.jpg"):
+        try:
+            total += path.stat().st_size
+        except OSError:
+            continue
+    return total

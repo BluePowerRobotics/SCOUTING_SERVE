@@ -125,3 +125,34 @@ def test_attachment_rows_written(api, client):
     finally:
         db.close()
 
+
+def _huge_png(width: int = 30000, height: int = 30000) -> bytes:
+    """只带 IHDR 的 PNG：尺寸 9 亿像素、文件不到 100 字节，经典的解压炸弹形态。"""
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IEND", b"")
+
+
+def test_rejects_decompression_bomb(api, client):
+    """A5：小文件大像素必须拒绝，不能把服务器内存拖死。"""
+    api.seed_two_teams()
+    created = api.off_field("20001", {"drivetrain": "mecanum"}).json()
+    resp = _upload(client, created["id"], [("bomb.png", _huge_png(), "image/png")])
+    assert resp.status_code == 400
+    assert resp.json()["error"]["code"] == "MEDIA_TOO_LARGE"
+
+
+def test_upload_rejects_over_disk_quota(api, client, monkeypatch):
+    """A5：uploads/ 总量到 5GB 时明确拒绝，避免把磁盘刷满导致 SQLite 写不进去。"""
+    api.seed_two_teams()
+    created = api.off_field("20001", {"drivetrain": "mecanum"}).json()
+    monkeypatch.setattr("app.api.images.uploads_total_bytes", lambda _path: 5 * 1024**3)
+    resp = _upload(client, created["id"], [("pit.jpg", _jpeg_bytes((240, 120)), "image/jpeg")])
+    assert resp.status_code == 400
+    assert resp.json()["error"]["code"] == "MEDIA_TOO_LARGE"
+

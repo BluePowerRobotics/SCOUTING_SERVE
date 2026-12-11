@@ -9,6 +9,18 @@ def _seed(api):
     api.seed_two_teams()
 
 
+def test_export_neutralizes_formula_cells(api, client):
+    """A8：以 = 开头的文本不能原样落进 CSV（Excel/WPS 会当公式执行）。"""
+    _seed(api)
+    api.off_field(
+        "20001",
+        {"drivetrain": "mecanum", "oral_note": '=HYPERLINK("http://evil.example","click")'},
+    )
+    text = client.get("/api/export/responses.csv").content.decode("utf-8-sig")
+    assert "'=HYPERLINK" in text
+    assert ",=HYPERLINK" not in text
+
+
 def test_export_has_bom_and_meta_columns(api, client):
     _seed(api)
     api.on_field("20001", "Q-1", {"teleop_score": 150, "can_shoot_large": True})

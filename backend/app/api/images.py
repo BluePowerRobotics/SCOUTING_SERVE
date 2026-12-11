@@ -10,12 +10,15 @@ import sqlite3
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Request, UploadFile
+from starlette.concurrency import run_in_threadpool
 
 from ..core.errors import ApiError
 from ..core.images import (
     MAX_IMAGES_PER_RESPONSE,
+    MAX_UPLOADS_BYTES,
     process_image,
     store_upload,
+    uploads_total_bytes,
 )
 from ..core.logging_setup import log_event
 from ..core.timeutil import utc_now
@@ -66,11 +69,28 @@ async def upload_images(
             "files",
         )
 
-    # 先全部处理（压缩/校验），任何一张不合格就整批不落盘，避免"传了一半"
-    processed = []
+    # A5：先检查磁盘配额（用原始字节估算，压缩后只会更小），满了就明确拒绝
+    datas: list[bytes] = []
     for upload in files:
-        data = await upload.read()
-        processed.append((upload.filename or "upload", process_image(data, upload.filename, upload.content_type)))
+        datas.append(await upload.read())
+    if uploads_total_bytes(ctx.uploads) + sum(len(data) for data in datas) > MAX_UPLOADS_BYTES:
+        raise ApiError(
+            400,
+            "MEDIA_TOO_LARGE",
+            "服务器图片总量已达 5GB 上限，请联系技术负责人备份后清理旧图",
+            "files",
+        )
+
+    # 先全部处理（压缩/校验），任何一张不合格就整批不落盘，避免"传了一半"。
+    # A5：PIL 解码是 CPU 密集的同步操作，放进线程池，别卡住整个事件循环。
+    processed = []
+    for upload, data in zip(files, datas):
+        processed.append(
+            (
+                upload.filename or "upload",
+                await run_in_threadpool(process_image, data, upload.filename, upload.content_type),
+            )
+        )
 
     next_order = max((int(row["sort_order"]) for row in existing_rows), default=-1) + 1
     uploaded: list[dict[str, Any]] = []
@@ -131,7 +151,10 @@ async def upload_images(
                 (json.dumps(payload, ensure_ascii=False, sort_keys=True), now, response_id),
             )
     except sqlite3.Error as exc:
-        raise ApiError(500, "IMAGE_INVALID", f"图片入库失败：{exc}") from exc
+        log_event("image_store_error", response_id=response_id, error=str(exc))
+        raise ApiError(
+            500, "IMAGE_INVALID", "图片入库失败，请重试；持续失败请联系技术负责人查看日志"
+        ) from exc
 
     total = len(existing_rows) + len(uploaded)
     log_event(

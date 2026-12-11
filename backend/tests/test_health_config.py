@@ -27,7 +27,9 @@ def test_health_reports_db_and_capabilities(client):
     assert body["json1"] is True
     assert body["wal"] is True
     assert body["vacuum_into"] is True
-    assert body["sqlite_version"]
+    # A2：公网可匿名访问的自检端点不暴露 sqlite 具体版本与环境名
+    assert "sqlite_version" not in body
+    assert "env" not in body
     assert isinstance(body["clock_drift_seconds"], int)
     # 出接口时间必须是带时区的 ISO8601
     assert body["time"].endswith("Z") or "+" in body["time"] or "-0" in body["time"][-6:]

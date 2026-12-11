@@ -1131,6 +1131,114 @@ select.text-input {
   gap: 6px;
 }
 
+/* D-121 数字滚轮：手机不弹键盘，滚轮上下滑选数；右侧小输入框留给精确值 */
+.number-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.number-wheel {
+  position: relative;
+  flex: 0 0 84px;
+  width: 84px;
+  height: 108px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: #fff;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+
+.number-wheel.is-disabled {
+  opacity: 0.55;
+}
+
+.number-wheel.is-disabled .number-wheel-track {
+  pointer-events: none;
+}
+
+.number-wheel-band {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  top: 36px;
+  height: 36px;
+  border: 1px solid var(--blue-100);
+  border-radius: 8px;
+  background: var(--blue-050);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.number-wheel::before,
+.number-wheel::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 34px;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.number-wheel::before {
+  top: 0;
+  background: linear-gradient(#fff 10%, rgba(255, 255, 255, 0));
+}
+
+.number-wheel::after {
+  bottom: 0;
+  background: linear-gradient(rgba(255, 255, 255, 0), #fff 90%);
+}
+
+.number-wheel-track {
+  position: relative;
+  height: 100%;
+  padding: 36px 0;
+  overflow-y: auto;
+  scroll-snap-type: y mandatory;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  z-index: 2;
+}
+
+.number-wheel-track::-webkit-scrollbar {
+  display: none;
+}
+
+.number-wheel-track:focus-visible {
+  outline: 3px solid rgba(26, 115, 232, 0.2);
+  outline-offset: -3px;
+}
+
+.number-wheel-item {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  color: var(--ink);
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  cursor: pointer;
+  scroll-snap-align: center;
+  scroll-snap-stop: always;
+}
+
+.number-wheel-item.is-empty {
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.number-input {
+  flex: 0 0 auto;
+  width: 96px;
+  text-align: center;
+}
+
 .char-count {
   align-self: flex-end;
   color: var(--muted);

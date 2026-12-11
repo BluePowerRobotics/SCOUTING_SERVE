@@ -3366,3 +3366,803 @@ select.text-input {
   background: var(--ok);
   color: #fff;
 }
+
+/* ================================================================== */
+/* 报告总表 v0.2（docs/14 §7）：16 列、分类筛选、排序、选盟、抽屉      */
+/* ================================================================== */
+
+.rpt-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.rpt-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rpt-filter.is-active {
+  border-color: var(--blue-800);
+  background: var(--blue-050);
+  color: var(--blue-900);
+  font-weight: 800;
+}
+
+.rpt-filter-count {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #eef1f5;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.rpt-filter.is-active .rpt-filter-count {
+  background: #fff;
+  color: var(--blue-800);
+}
+
+.rpt-filter-note {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.rpt-mobile-sort {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rpt-mobile-sort-label {
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.rpt-sorthint {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* 表格区：表头 sticky，横向滚动独立，避免整页被 16 列撑爆 */
+.rpt-scroll {
+  max-height: 72vh;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.rpt-table {
+  min-width: 1180px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rpt-table thead th {
+  padding: 8px 10px;
+  white-space: nowrap;
+}
+
+.rpt-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.rpt-sort-icon {
+  color: var(--line-strong);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.rpt-th-team.is-sorted .rpt-sort-icon,
+.rpt-th-photo.is-sorted .rpt-sort-icon,
+.rpt-th-text.is-sorted .rpt-sort-icon,
+.rpt-th-score.is-sorted .rpt-sort-icon,
+.rpt-th-number.is-sorted .rpt-sort-icon,
+.rpt-th-rate.is-sorted .rpt-sort-icon,
+.rpt-th-flower.is-sorted .rpt-sort-icon,
+.rpt-th-rp.is-sorted .rpt-sort-icon,
+.rpt-th-pick.is-sorted .rpt-sort-icon {
+  color: var(--blue-700);
+}
+
+.rpt-row {
+  cursor: pointer;
+}
+
+.rpt-row:active td {
+  background: var(--blue-050);
+}
+
+.rpt-td-score,
+.rpt-td-number,
+.rpt-td-rate,
+.rpt-td-flower {
+  position: relative;
+}
+
+.rpt-cell {
+  display: inline-block;
+  padding-right: 22px;
+}
+
+.rpt-cell-value {
+  display: inline-block;
+  min-width: 34px;
+}
+
+/* 样本数 n 钉在格子右上角：小字，不抢数字本身 */
+.rpt-n {
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+/* n<2（含 0）的格子做淡黄底：数字照给，但别当真 */
+.rpt-cell.is-thin .rpt-cell-value,
+.rpt-cell.is-thin .rpt-n {
+  color: var(--warn);
+}
+
+.rpt-td-score.is-thin,
+.rpt-td-number.is-thin,
+.rpt-td-rate.is-thin,
+.rpt-td-flower.is-thin {
+  background: #fffaf0;
+}
+
+.rpt-team {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 92px;
+}
+
+.rpt-team-key {
+  color: var(--blue-950);
+  font-size: 16px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.rpt-team-name {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rpt-photo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 58px;
+  height: 44px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #eef3fa;
+  cursor: zoom-in;
+}
+
+.rpt-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.rpt-photo-empty {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: default;
+}
+
+.rpt-rp {
+  color: var(--muted);
+  font-size: 13px;
+  border-bottom: 1px dashed var(--line-strong);
+  cursor: help;
+}
+
+/* 建议选盟控件：下拉 + 五星，改动即 PUT */
+.rpt-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 104px;
+}
+
+.rpt-pick.is-compact {
+  min-width: 0;
+}
+
+.rpt-pick-select {
+  max-width: 104px;
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.rpt-stars {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.rpt-star {
+  padding: 0 1px;
+  border: 0;
+  background: none;
+  color: var(--line-strong);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.rpt-star.is-on {
+  color: #d08c00;
+}
+
+.rpt-pick-note {
+  color: var(--muted);
+  font-size: 12px;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ≤768px：表格整个隐藏，改卡片流（16 列横滑在手机上不可读） */
+.rpt-cards {
+  display: none;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rpt-card {
+  padding: 12px;
+  gap: 10px;
+}
+
+.rpt-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.rpt-card-photo {
+  flex: 0 0 auto;
+  width: 64px;
+  height: 64px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #eef3fa;
+  cursor: zoom-in;
+}
+
+.rpt-card-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.rpt-card-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.rpt-badge {
+  align-self: flex-start;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.rpt-badge-ally {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.rpt-badge-rival {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.rpt-badge-unknown {
+  background: #eef1f5;
+  color: var(--muted);
+}
+
+.rpt-card-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+}
+
+.rpt-card-metric {
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f8fbff;
+}
+
+.rpt-card-metric dt {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.rpt-card-metric dd {
+  margin: 1px 0 0;
+  color: var(--blue-900);
+  font-size: 16px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.rpt-card-metric small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.rpt-card-metric.is-thin {
+  border-color: var(--warn-line);
+  background: #fffaf0;
+}
+
+.rpt-card-metric.is-thin dd,
+.rpt-card-metric.is-thin small {
+  color: var(--warn);
+}
+
+.rpt-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* 大图预览 */
+.rpt-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(4, 12, 26, 0.86);
+}
+
+.rpt-lightbox img {
+  max-width: 92vw;
+  max-height: 88vh;
+  border-radius: 8px;
+}
+
+.rpt-lightbox-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--blue-950);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+/* 行详情抽屉 */
+.rpt-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  justify-content: flex-end;
+  background: rgba(4, 12, 26, 0.5);
+}
+
+.rpt-drawer {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100%);
+  max-width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  padding: 14px;
+  background: #fff;
+  box-shadow: -8px 0 24px rgba(4, 12, 26, 0.18);
+}
+
+.rpt-drawer-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+  background: #fff;
+}
+
+.rpt-drawer-head h2 {
+  color: var(--blue-950);
+  font-size: 20px;
+  overflow-wrap: anywhere;
+}
+
+.rpt-drawer-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.rpt-drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 12px;
+}
+
+.rpt-detail-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rpt-detail-block h4 {
+  color: var(--blue-900);
+  font-size: 16px;
+}
+
+.rpt-thumbs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.rpt-thumb {
+  aspect-ratio: 4 / 3;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #eef3fa;
+  cursor: zoom-in;
+}
+
+.rpt-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.rpt-detail-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+}
+
+.rpt-detail-metric {
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f8fbff;
+}
+
+.rpt-detail-metric dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.rpt-detail-metric dd {
+  margin: 1px 0 0;
+  color: var(--blue-900);
+  font-size: 16px;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+
+.rpt-detail-metric small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.rpt-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin: 0;
+}
+
+.rpt-notes > div {
+  display: grid;
+  grid-template-columns: minmax(90px, 38%) minmax(0, 1fr);
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px dashed var(--line);
+}
+
+.rpt-notes dt {
+  color: var(--muted);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.rpt-notes dd {
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.rpt-matches {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rpt-match {
+  padding: 8px 0;
+  border-top: 1px dashed var(--line);
+}
+
+.rpt-match:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.rpt-match-summary {
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.rpt-match-details {
+  margin-top: 4px;
+}
+
+.rpt-match-details summary {
+  color: var(--blue-700);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rpt-detail-conflict {
+  padding: 8px 10px;
+  border: 2px solid var(--warn-line);
+  border-radius: 10px;
+  background: var(--warn-bg);
+}
+
+/* ================================================================== */
+/* 简报 6 块（docs/14 §6）：热区/花朵/耐撞/防守位置/手动路径/自动路径  */
+/* ================================================================== */
+
+.tactic-six {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+
+.tactic-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.tactic-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.tactic-legend-item i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+}
+
+.tactic-value {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--blue-900);
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+.tactic-sample {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.tactic-sample.is-thin {
+  color: var(--warn);
+}
+
+.tactic-pick-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+}
+
+.tactic-pick-notes li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 0;
+  border-bottom: 1px dashed var(--line);
+  overflow-wrap: anywhere;
+}
+
+.tactic-pick-notes li:last-child {
+  border-bottom: 0;
+}
+
+.tactic-yes {
+  color: var(--ok);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.tactic-no {
+  color: var(--danger);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.tactic-note-text {
+  color: var(--ink);
+  font-size: 16px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tactic-path-match {
+  color: var(--blue-900);
+  font-weight: 700;
+}
+
+/* 附加信息默认收起：6 块是赛前必读，档案/照片/冲突是查证时才展开 */
+.tactic-extras {
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+
+.tactic-extras summary {
+  color: var(--blue-700);
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.tactic-extras-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 10px;
+}
+
+.tactic-card-foot {
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+@media (min-width: 700px) {
+  .tactic-six {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .tactic-paths {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .tactic-paths .tactic-path {
+    flex: 1 1 46%;
+  }
+}
+
+@media (max-width: 768px) {
+  .rpt-scroll {
+    display: none;
+  }
+
+  .rpt-cards {
+    display: flex;
+  }
+
+  .rpt-mobile-sort {
+    display: flex;
+  }
+
+  .rpt-sorthint {
+    display: none;
+  }
+
+  .rpt-drawer {
+    width: 100%;
+  }
+
+  .rpt-detail-metrics,
+  .rpt-card-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

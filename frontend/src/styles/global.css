@@ -789,6 +789,40 @@ select.text-input {
   flex-direction: column;
 }
 
+/* D-154：队号/场次卡可收起。收起后只剩一行摘要，把桌面吸顶占的半屏还给答题区。 */
+.meta-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.meta-head .section-title {
+  margin: 0;
+}
+
+.meta-toggle {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.meta-body[hidden] {
+  display: none;
+}
+
+.meta-summary {
+  margin: 6px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.meta-card.is-collapsed {
+  padding-top: 10px;
+  padding-bottom: 12px;
+}
+
 .team-picker {
   display: flex;
   flex-direction: column;
@@ -3093,6 +3127,13 @@ select.text-input {
     position: sticky;
     top: 60px; /* = .topbar 高度：icon-btn 44px + 上下 padding 各 8px */
     z-index: 20; /* 低于 .topbar 的 30，高于普通卡片 */
+  }
+
+  /* D-154：收起后不吸顶 —— 吸顶是为了随时看到队号/场次，收起时不需要它再占屏。 */
+  .meta-card.is-collapsed {
+    position: static;
+    top: auto;
+    z-index: auto;
   }
 
   /* 7) 提交条：桌面容器宽了，692px 的按钮会偏在左边（inline-flex 不吃 margin:auto），

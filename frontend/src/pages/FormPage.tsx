@@ -274,6 +274,8 @@ export function FormPage({ formType }: FormPageProps) {
   const touchedRef = useRef<Set<string>>(new Set());
   const [matchItems, setMatchItems] = useState<ScheduleMatch[]>([]);
   const [matchMode, setMatchMode] = useState<'select' | 'custom'>('select');
+  /* 桌面端队号/场次卡默认吸顶；收起来后连同吸顶一起取消，把半屏还给答题区（D-154）。 */
+  const [metaCollapsed, setMetaCollapsed] = useState(false);
 
   const [teams, setTeams] = useState<Team[]>([]);
   const [teamsLoading, setTeamsLoading] = useState(true);
@@ -887,6 +889,10 @@ export function FormPage({ formType }: FormPageProps) {
 
     const problem = validate();
     if (problem) {
+      // 队号/场次没填时报错在吸顶卡里，收起了就当场展开，别让人对着错误找不到输入框（D-154）
+      if (!member || !teamKey.trim() || (formType === 'on_field' && !matchLabel.trim())) {
+        setMetaCollapsed(false);
+      }
       setFormError(problem);
       scrollToTop();
       return;
@@ -1290,8 +1296,31 @@ export function FormPage({ formType }: FormPageProps) {
           </nav>
         ) : null}
 
-        <section className="card meta-card">
-          <h3 className="section-title">这是哪支队</h3>
+        <section
+          className={`card meta-card${metaCollapsed ? ' is-collapsed' : ''}`}
+          data-testid="meta-card"
+        >
+          <div className="meta-head">
+            <h3 className="section-title">这是哪支队</h3>
+            <button
+              type="button"
+              className="btn btn-secondary btn-small meta-toggle"
+              aria-expanded={!metaCollapsed}
+              aria-controls="meta-body"
+              data-testid="meta-collapse"
+              onClick={() => setMetaCollapsed((value) => !value)}
+            >
+              {metaCollapsed ? '展开队号/场次' : '收起'}
+            </button>
+          </div>
+          {metaCollapsed ? (
+            <p className="meta-summary" data-testid="meta-summary">
+              {teamKey.trim() ? `队号 ${teamKey.trim()}` : '未选队号'}
+              {formType === 'on_field' ? ` · 场次 ${matchLabel.trim() || '未选'}` : ''}
+              {member ? ` · 填表人 ${member}` : ' · 未选填表人'}
+            </p>
+          ) : null}
+          <div className="meta-body" id="meta-body" hidden={metaCollapsed}>
           <label className="meta-label" htmlFor="team-select">
             队号 <span className="required-tag">必填</span>
           </label>
@@ -1394,6 +1423,7 @@ export function FormPage({ formType }: FormPageProps) {
               </p>
             </div>
           ) : null}
+          </div>
         </section>
 
         {formType === 'off_field' ? (

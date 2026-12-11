@@ -25,7 +25,7 @@ export function App() {
             <Route path="/form/on-field" element={<FormPage formType="on_field" />} />
             <Route path="/form/off_field" element={<FormPage formType="off_field" />} />
             <Route path="/form/off-field" element={<FormPage formType="off_field" />} />
-            <Route path="/form/direct" element={<FormPage formType="direct" />} />
+            {/* 契约 §10.8 / D-124：`/form/direct` 已删除（旧书签会落到 NotFound，页面里给了回首页的路） */}
             <Route path="/report" element={<ReportPage />} />
             <Route path="/schedule" element={<SchedulePage />} />
             <Route path="/tactic" element={<TacticPage />} />

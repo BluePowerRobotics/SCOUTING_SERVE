@@ -24,13 +24,24 @@ export function NumberField({ field, value, onChange, disabled }: Props) {
           ? `≤ ${field.max}`
           : '';
   // 只有 min/max 都给全的题才上滚轮；否则退回纯输入框（D-121）
-  const step = hasRange ? wheelStep(field.min as number, field.max as number) : 1;
+  // v0.2：配置里的 `step` 只决定滚轮一格跳多少，输入框始终接受任意数值（不 clamp）
+  const configuredStep =
+    typeof field.step === 'number' && Number.isFinite(field.step) && field.step > 0
+      ? field.step
+      : undefined;
+  const step = hasRange ? wheelStep(field.min as number, field.max as number, configuredStep) : 1;
 
   return (
     <div className="number-field">
       <div className="number-row">
         {hasRange ? (
-          <NumberWheel field={field} value={value} onChange={onChange} disabled={disabled} />
+          <NumberWheel
+            field={field}
+            value={value}
+            onChange={onChange}
+            disabled={disabled}
+            step={configuredStep}
+          />
         ) : null}
         <input
           className={`text-input number-input${check.invalid || check.negative ? ' has-error' : check.outOfRange ? ' has-warning' : ''}`}
@@ -54,7 +65,8 @@ export function NumberField({ field, value, onChange, disabled }: Props) {
       </div>
       {hasRange && step > 1 ? (
         <p className="field-hint">
-          滚轮每格 {step}，精确值填右侧框；范围 {rangeText}；超出也能提交，服务端会标「待复核」，不会丢数据。
+          滚轮每格 {step}，精确值填右侧框（填几就是几，不会被改成步长的整数倍）；范围 {rangeText}
+          ；超出也能提交，服务端会标「待复核」，不会丢数据。
         </p>
       ) : hasRange ? (
         <p className="field-hint">

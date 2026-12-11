@@ -7,10 +7,12 @@ import {
   getResponses,
   getTeams,
   patchResponse,
+  patchTeam,
   uploadImages,
 } from '../api/client';
 import type {
   FieldDef,
+  FieldNotes,
   FormImages,
   FormValues,
   PathValue,
@@ -29,14 +31,21 @@ import { useForms } from '../state/forms';
 import { useMember } from '../state/member';
 import { useMembers } from '../state/members';
 import {
+  buildFieldNotes,
   buildPayload,
   checkNumber,
+  DEFAULT_MORE_GROUP_LABEL,
+  DEFAULT_OTHER_GROUP_LABEL,
   isFieldVisible,
+  isHiddenByLinkage,
   normalizeDotsValue,
   normalizePathValue,
   payloadToValues,
+  resolveSections,
+  sectionKeyOf,
   toUserMessage,
   visibleFields,
+  type FormSectionLike,
 } from '../lib/fields';
 import {
   applyDraft,
@@ -48,15 +57,22 @@ import {
   type LoadedDraft,
 } from '../lib/draft';
 
-export type FormType = 'on_field' | 'off_field' | 'direct';
+/** 契约 §10.8 / D-124：只有两张表单，`direct` 已删除（提交它会 400 unknown_form_type）。 */
+export type FormType = 'on_field' | 'off_field';
 
 const FORM_FALLBACK_LABEL: Record<FormType, string> = {
-  on_field: '场上观察',
-  off_field: '场下沟通',
-  direct: '直接交流',
+  on_field: '赛中观察',
+  off_field: '赛前观察',
 };
 
 const MATCH_LABEL_STORAGE = 'scouting.match_label.v1';
+
+/**
+ * D-140：现场一句话（`summary`）固定排在表单最末尾 —— 「更多」之后、提交按钮之前，
+ * 不跟着分区的折叠组藏起来。这是**唯一**一个按 key 收尾的例外（决策点名要置尾），
+ * 不是字段清单：配置里没有这一题时什么也不渲染，其余题目顺序一律以服务器配置为准。
+ */
+const TRAILING_FIELD_KEYS = new Set(['summary']);
 
 function readLastMatchLabel(): string {
   try {
@@ -87,7 +103,7 @@ function formatUpdatedAt(value: string): string {
   });
 }
 
-/** 场上观察的「当前场次」：本场结束 = 下一场开始前 10 秒（与后端 repo.next_own_match 同一规则）。 */
+/** 赛中观察的「当前场次」：本场结束 = 下一场开始前 10 秒（与后端 repo.next_own_match 同一规则）。 */
 const MATCH_END_BUFFER_MS = 10_000;
 const DEFAULT_MATCH_MINUTES_MS = 6 * 60 * 1000;
 const CUSTOM_MATCH_OPTION = '__custom__';
@@ -179,6 +195,17 @@ function pickLatest(items: RawResponseItem[]): RawResponseItem | undefined {
   })[0];
 }
 
+/** §10.9：`field_notes` 是独立一列（`{"字段key":"补充文字"}`），可能缺、也可能是 null。 */
+function pickServerFieldNotes(item: RawResponseItem | undefined): FieldNotes {
+  const raw = item?.field_notes;
+  const out: FieldNotes = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value === 'string' && value.trim() !== '') out[key] = value;
+  }
+  return out;
+}
+
 interface FormPageProps {
   formType: FormType;
 }
@@ -242,8 +269,15 @@ export function FormPage({ formType }: FormPageProps) {
   const [uploadedCount, setUploadedCount] = useState(0);
   const filesForUpload = useRef<File[]>([]);
 
-  // F-08：折叠状态只活在当前填写页，不写 localStorage；换表单/再填一队都回到收起
-  const [moreOpen, setMoreOpen] = useState(false);
+  // F-08：折叠状态只活在当前填写页，不写 localStorage；换表单/再填一队都回到收起。
+  // 键 = 分区 key（没有分区时是 'default'），所以 part1 / part2 各自独立。
+  const [moreOpen, setMoreOpen] = useState<Record<string, boolean>>({});
+  // D-125：分区折叠状态；缺省「第一区展开、其余收起」= part1 展开 / part2 收起。
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
+  // D-139：每题「+」补充文字，单独一列，**不进 payload**
+  const [fieldNotes, setFieldNotes] = useState<FieldNotes>({});
+  // 载入时已有补充的 key：编辑态清空后要给服务端发 null 才算删掉（PATCH 是浅合并）
+  const noteBaselineRef = useRef<Set<string>>(new Set());
 
   const formDef = formsData?.forms?.[formType] ?? null;
   const fields = useMemo(() => visibleFields(formDef?.fields ?? []), [formDef]);
@@ -263,9 +297,55 @@ export function FormPage({ formType }: FormPageProps) {
     () => fields.filter((field) => !extraKeys.has(field.key)),
     [fields, extraKeys],
   );
-  const coreFields = useMemo(() => topFields.filter((field) => field.core === true), [topFields]);
-  const moreFields = useMemo(() => topFields.filter((field) => field.core !== true), [topFields]);
+  // 分区（docs/03 §10.1）：配置没写 `sections` 时 resolveSections 退化成单区，页面照旧能填。
+  const sections = useMemo(() => resolveSections(formDef?.sections), [formDef]);
+  // 「一句话」固定放表单最末尾（D-140：在「更多」之后、提交按钮之前）。
+  // 这是显示顺序上的收尾位，不是字段清单：配置里没有这一题就什么也不渲染。
+  const bodyFields = useMemo(
+    () => topFields.filter((field) => !TRAILING_FIELD_KEYS.has(field.key)),
+    [topFields],
+  );
+  const trailingFields = useMemo(
+    () => topFields.filter((field) => TRAILING_FIELD_KEYS.has(field.key)),
+    [topFields],
+  );
+  const sectionGroups = useMemo(
+    () =>
+      sections.map((section, index) => {
+        const own = bodyFields.filter((field) => sectionKeyOf(field, sections) === section.key);
+        return {
+          section,
+          index,
+          all: own,
+          // 口径（docs/03 §10.1 / D-122）：**显式 `core:false` 才收进「更多」组**；
+          // `core:true` 与没写 `core` 的题都算核心题常显。
+          // 赛前观察（off_field）整份档案没有 `core` 键，若按「缺省即更多」会把整页折叠起来，
+          // 所以这里用「显式 false」判定，单区无 core 的表单也就自然平铺。
+          core: own.filter((field) => field.core !== false),
+          more: own.filter((field) => field.core === false),
+        };
+      }),
+    [bodyFields, sections],
+  );
+  const coreFields = useMemo(
+    () => sectionGroups.flatMap((group) => group.core),
+    [sectionGroups],
+  );
   const hasCore = coreFields.length > 0;
+  const moreGroupLabel =
+    typeof formDef?.more_group_label === 'string' && formDef.more_group_label.trim()
+      ? formDef.more_group_label.trim()
+      : DEFAULT_MORE_GROUP_LABEL;
+  const otherGroupLabel =
+    typeof formDef?.other_group_label === 'string' && formDef.other_group_label.trim()
+      ? formDef.other_group_label.trim()
+      : DEFAULT_OTHER_GROUP_LABEL;
+  // 顶部进度条只算 core 题（docs/14 §5.1）：联动隐藏的题不计入
+  const coreAnswered = useMemo(() => {
+    if (coreFields.length === 0) return 0;
+    const answered = buildPayload(coreFields, values);
+    return coreFields.filter((field) => field.key in answered).length;
+  }, [coreFields, values]);
   const draftKey = useMemo(
     () =>
       member.trim() && /^\d{4,5}$/.test(teamKey.trim())
@@ -338,13 +418,15 @@ export function FormPage({ formType }: FormPageProps) {
     setMatchLabel(pickCurrentMatch(matchItems)?.match_label ?? '');
   }, [formType, matchItems, matchLabel, matchMode]);
 
-  /* ---------------- 场下沟通：打开即载入前人档案（D-044 / D-074） ---------------- */
+  /* ---------------- 赛前观察：打开即载入前人档案（D-044 / D-074） ---------------- */
   useEffect(() => {
     if (formType !== 'off_field') return;
     if (!/^\d{4,5}$/.test(teamKey)) {
       setEditingId(null);
       setPrefillInfo(null);
       setPrefillState('idle');
+      setFieldNotes({});
+      noteBaselineRef.current = new Set();
       return;
     }
     // 等表单配置加载完再读旧档案；否则 fields=[] 会把本地草稿误判为空并删掉
@@ -355,6 +437,8 @@ export function FormPage({ formType }: FormPageProps) {
     setPrefillInfo(null);
     setValues({});
     setImages({});
+    setFieldNotes({});
+    noteBaselineRef.current = new Set();
 
     getResponses({ mode: 'current_profile', form_type: 'off_field', team_key: teamKey, limit: 1 })
       .then((response) => {
@@ -368,6 +452,11 @@ export function FormPage({ formType }: FormPageProps) {
           const fromServer = payloadToValues(fields, payload);
           const localDraft = loadDraft(formType, teamKey, member, fields);
           setValues(localDraft ? applyDraft(fromServer, localDraft) : fromServer);
+          // D-139：补充文字同样是「服务器档案 + 本地草稿叠加」，基线记下服务器已有的 key，
+          // 用户清空后要发 null 才算删掉（PATCH 是浅合并）。
+          const serverNotes = pickServerFieldNotes(item);
+          noteBaselineRef.current = new Set(Object.keys(serverNotes));
+          setFieldNotes(localDraft ? { ...serverNotes, ...localDraft.fieldNotes } : serverNotes);
           setEditingId(typeof item.id === 'number' ? item.id : null);
           if (localDraft) {
             // 草稿里的 cleared 是用户上一轮真实清空过的题，恢复后继续保留这个意图。
@@ -403,10 +492,13 @@ export function FormPage({ formType }: FormPageProps) {
 
   // 换一张表单（含从首页再次进场）时：折叠区回到收起、队号取回该表最后一次选择、草稿状态清空
   useEffect(() => {
-    setMoreOpen(false);
+    setMoreOpen({});
+    setOpenSections({});
     setTeamKey(readLastTeam(formType, member));
     setValues({});
     setImages({});
+    setFieldNotes({});
+    noteBaselineRef.current = new Set();
     setEditingId(null);
     setPrefillInfo(null);
     setPrefillState('idle');
@@ -433,6 +525,10 @@ export function FormPage({ formType }: FormPageProps) {
     }
     // 同样只叠加，不整体覆盖：面板可能已经载入了服务器档案。
     setValues((current) => applyDraft(current, draft));
+    // D-139：补充文字也跟着草稿恢复，否则「写了补充但没提交」会静默丢字。
+    if (Object.keys(draft.fieldNotes).length > 0) {
+      setFieldNotes((current) => ({ ...current, ...draft.fieldNotes }));
+    }
     // 草稿里 cleared 的题是用户真实清空过的，后续保存要继续带上。
     touchedRef.current = new Set(draft.cleared);
     setDirty(false);
@@ -453,11 +549,24 @@ export function FormPage({ formType }: FormPageProps) {
         values,
         matchLabel,
         touchedRef.current,
+        fieldNotes,
       );
       if (saved) setDirty(false);
     }, 800);
     return () => window.clearTimeout(timer);
-  }, [draftKey, dirty, fields, formDef, formType, matchLabel, member, success, teamKey, values]);
+  }, [
+    draftKey,
+    dirty,
+    fieldNotes,
+    fields,
+    formDef,
+    formType,
+    matchLabel,
+    member,
+    success,
+    teamKey,
+    values,
+  ]);
 
   const startCooldown = useCallback(() => {
     setCooldown(8);
@@ -489,6 +598,17 @@ export function FormPage({ formType }: FormPageProps) {
     setImages((previous) => ({ ...previous, [key]: files }));
   }, []);
 
+  // D-139：每题「+」补充文字。写进独立的 `field_notes`，**不进 payload**。
+  const setFieldNote = useCallback((key: string, text: string) => {
+    setFieldNotes((previous) => {
+      const next = { ...previous };
+      if (text.trim() === '') delete next[key];
+      else next[key] = text;
+      return next;
+    });
+    setDirty(true);
+  }, []);
+
   const numberWarnings = useMemo(
     () =>
       fields.filter(
@@ -502,11 +622,15 @@ export function FormPage({ formType }: FormPageProps) {
     const team = teamKey.trim();
     if (!/^\d{4,5}$/.test(team)) return '队号必须是 4–5 位数字：请从列表选，或手动输入。';
     if (formType === 'on_field' && !matchLabel.trim()) {
-      return '场上观察必须填场次名（例如「Q3」「练习赛2」「战术组」）。';
+      return '赛中观察必须填场次名（例如「Q3」「练习赛2」「战术组」）。';
     }
 
     for (const field of fields) {
-      if (field.required) {
+      // 联动隐藏的题（docs/03 §10.1 hidden_when）：不校验、不提交，用户看不到就不该被拦
+      if (isHiddenByLinkage(field, values)) continue;
+      // 照片不强制（docs/03 §10.1 / D-144）：图片走独立上传端点、不在 payload 里，
+      // 所以哪怕配置写了 required 也不能按 payload 判空，否则永远提交不上去。
+      if (field.required && field.type !== 'image') {
         const built = buildPayload([field], values);
         if (!(field.key in built)) return `「${field.label}」是必填项。`;
       }
@@ -522,7 +646,8 @@ export function FormPage({ formType }: FormPageProps) {
       }
       if (field.type === 'path_list') {
         const paths = normalizePathValue(values[field.key]);
-        const maxPoints = field.max_points_per_path ?? 4;
+        // v0.2 上限：每条路径 ≤5 点、最多 5 条（契约 §10.1）
+        const maxPoints = field.max_points_per_path ?? 5;
         if (paths.some((path) => path.points.length > maxPoints)) {
           return `「${field.label}」每条路径最多 ${maxPoints} 个点。`;
         }
@@ -562,10 +687,18 @@ export function FormPage({ formType }: FormPageProps) {
     }
   }, []);
 
-  const handleTeamChange = (next: string) => {
-    // 切队前先把当前队的未保存改动落盘，避免 800ms 内切走丢数据
+  const handleTeamChange = (next: string) => {    // 切队前先把当前队的未保存改动落盘，避免 800ms 内切走丢数据
     if (dirty && draftKey) {
-      saveDraft(formType, teamKey, member, fields, values, matchLabel, touchedRef.current);
+      saveDraft(
+        formType,
+        teamKey,
+        member,
+        fields,
+        values,
+        matchLabel,
+        touchedRef.current,
+        fieldNotes,
+      );
     }
     // 从一个已选队切到另一队：清掉上一队的内容，避免把 A 队答案存进 B 队草稿。
     // 第一次选队（此前还没队号）则保留用户在选队前已经填的内容。
@@ -575,6 +708,8 @@ export function FormPage({ formType }: FormPageProps) {
     if (!firstSelection) {
       setValues({});
       setImages({});
+      setFieldNotes({});
+      noteBaselineRef.current = new Set();
       setEditingId(null);
       setPrefillInfo(null);
       setPrefillState('idle');
@@ -591,6 +726,7 @@ export function FormPage({ formType }: FormPageProps) {
   const discardDraft = () => {
     if (draftNotice) clearDraft(formType, teamKey, member);
     setValues({});
+    setFieldNotes({});
     touchedRef.current = new Set();
     setDirty(false);
     setDraftNotice(null);
@@ -602,6 +738,8 @@ export function FormPage({ formType }: FormPageProps) {
     clearDraft(formType, teamKey, member);
     setValues({});
     setImages({});
+    setFieldNotes({});
+    noteBaselineRef.current = new Set();
     setMatchLabel('');
     touchedRef.current = new Set();
     setDirty(false);
@@ -616,6 +754,29 @@ export function FormPage({ formType }: FormPageProps) {
     filesForUpload.current = [];
   };
 
+  /**
+   * D-122：赛前/赛中页都能就地标「对手 / 队友」，直接写 `team.is_rival` / `team.is_ally`
+   * （复用 `PATCH /api/teams/{team_key}`）。标完把新值合进本地 teams，下拉里的后缀立刻跟着变。
+   */
+  const handleMarkTeam = async (
+    key: string,
+    patch: { is_rival?: boolean; is_ally?: boolean },
+  ) => {
+    const result = await patchTeam(key, patch);
+    const updated = result?.team;
+    setTeams((previous) =>
+      previous.map((team) =>
+        team.team_key === key
+          ? {
+              ...team,
+              is_rival: updated?.is_rival ?? patch.is_rival ?? team.is_rival,
+              is_ally: updated?.is_ally ?? patch.is_ally ?? team.is_ally,
+            }
+          : team,
+      ),
+    );
+  };
+
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (submitting || cooldown > 0) return;
@@ -627,7 +788,7 @@ export function FormPage({ formType }: FormPageProps) {
       return;
     }
 
-    // 场下沟通是「一队一份」：编辑态提交会合并进同一行。现场多人轮着填时，
+    // 赛前观察是「一队一份」：编辑态提交会合并进同一行。现场多人轮着填时，
     // 先提醒一次「你正在改谁的档案」，避免队友的记录被静默覆盖（D-112）。
     // 同一个人改自己上次填的档案不再弹窗，省一秒。
     if (formType === 'off_field' && editingId !== null && prefillInfo?.submitter !== member) {
@@ -641,9 +802,21 @@ export function FormPage({ formType }: FormPageProps) {
 
     setFormError('');
     const payload = buildPayload(fields, values, {
-      // 场下沟通编辑态：显式 null 把清空的题改回「未观察」（D-084）
+      // 赛前观察编辑态：显式 null 把清空的题改回「未观察」（D-084）
       includeEmptyAsNull: formType === 'off_field' && editingId !== null,
     });
+    // D-139：补充文字单独一列，**不进 payload**。空内容不发这个 key。
+    const notes = buildFieldNotes(fields, fieldNotes, values);
+    // PATCH 是浅合并：服务器上已有、这次被用户清空的补充必须显式发 null 才算删掉。
+    // 但联动隐藏的题（hidden_when）既没渲染也没被清空，不能因为「这次没出现」就删服务器上的补充。
+    const patchNotes: Record<string, string | null> = {};
+    for (const key of noteBaselineRef.current) {
+      if (key in notes) continue;
+      const owner = fields.find((field) => field.key === key);
+      if (owner && isHiddenByLinkage(owner, values)) continue;
+      patchNotes[key] = null;
+    }
+    Object.assign(patchNotes, notes);
     const body: SubmitPayload = {
       form_type: formType,
       team_key: teamKey.trim(),
@@ -651,6 +824,7 @@ export function FormPage({ formType }: FormPageProps) {
       payload,
     };
     if (formType === 'on_field') body.match_label = matchLabel.trim();
+    if (Object.keys(notes).length > 0) body.field_notes = notes;
 
     const files = Object.values(images).flat();
     filesForUpload.current = files;
@@ -666,7 +840,11 @@ export function FormPage({ formType }: FormPageProps) {
 
       if (formType === 'off_field' && editingId !== null) {
         try {
-          const patched = await patchResponse(editingId, { payload, edited_by: member });
+          const patched = await patchResponse(editingId, {
+            payload,
+            edited_by: member,
+            ...(Object.keys(patchNotes).length > 0 ? { field_notes: patchNotes } : {}),
+          });
           result = { id: patched.id, saved: true };
           mode = 'updated';
         } catch (error) {
@@ -728,7 +906,10 @@ export function FormPage({ formType }: FormPageProps) {
     setUploadPhase('idle');
     setUploadError('');
     setUploadedCount(0);
-    setMoreOpen(false);
+    setMoreOpen({});
+    setOpenSections({});
+    setFieldNotes({});
+    noteBaselineRef.current = new Set();
     filesForUpload.current = [];
     scrollToTop();
   };
@@ -859,6 +1040,8 @@ export function FormPage({ formType }: FormPageProps) {
   };
 
   const renderFieldCard = (field: FieldDef) => {
+    // docs/03 §10.1 hidden_when：联动隐藏的题直接不渲染（也就不会被误填/误校验）
+    if (isHiddenByLinkage(field, values)) return null;
     const extras = resolveExtras(field);
     return (
       <div className="field-with-extras" key={field.key}>
@@ -869,6 +1052,9 @@ export function FormPage({ formType }: FormPageProps) {
           onValueChange={setValue}
           onImagesChange={setFieldImages}
           disabled={submitting}
+          noteText={fieldNotes[field.key]}
+          onNoteChange={setFieldNote}
+          otherGroupLabel={otherGroupLabel}
         />
         {extras.length > 0 ? (
           <FieldExtras
@@ -879,11 +1065,32 @@ export function FormPage({ formType }: FormPageProps) {
             onValueChange={setValue}
             onImagesChange={setFieldImages}
             disabled={submitting}
+            fieldNotes={fieldNotes}
+            onNoteChange={setFieldNote}
+            otherGroupLabel={otherGroupLabel}
           />
         ) : null}
       </div>
     );
   };
+
+  /* D-125：分区折叠。缺省「第一区展开、其余收起」，用户手动切换后记住本次选择。 */
+  const sectionOpen = (key: string, index: number) => openSections[key] ?? index === 0;
+
+  const toggleSection = (key: string, index: number) => {
+    const current = sectionOpen(key, index);
+    setOpenSections((previous) => ({ ...previous, [key]: !current }));
+  };
+
+  /** 锚点跳转：目标区若处于收起状态，先展开再滚动（否则跳过去只有一个标题）。 */
+  const jumpToSection = (key: string) => {
+    setOpenSections((previous) => (previous[key] === true ? previous : { ...previous, [key]: true }));
+    const target = document.getElementById(`form-section-${key}`);
+    if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const progressPercent =
+    coreFields.length > 0 ? Math.round((coreAnswered / coreFields.length) * 100) : 0;
 
   /* ---------------- 填表 ---------------- */
   return (
@@ -943,16 +1150,40 @@ export function FormPage({ formType }: FormPageProps) {
       ) : null}
 
       <form className="form-body" onSubmit={handleSubmit} noValidate>
+        {/* docs/14 §5.1：顶部进度条只算「常显题」，更多里的题不计入分母 */}
         {hasCore ? (
-          <div className="form-section-head" data-testid="core-section">
-            <div className="form-section-copy">
-              <h2 className="form-section-title">必看区</h2>
-              <p className="form-section-hint">
-                队号、场次和 {coreFields.length} 道必看题常显；赶时间只填这些也能提交。
-              </p>
+          <div className="form-progress" data-testid="form-progress">
+            <div className="form-progress-copy">
+              <span className="form-progress-label">已填 {coreAnswered}/{coreFields.length}</span>
+              <span className="form-progress-percent">{progressPercent}%</span>
             </div>
-            <span className="form-section-count">{coreFields.length} 题</span>
+            <div
+              className="form-progress-track"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={coreFields.length}
+              aria-valuenow={coreAnswered}
+            >
+              <span className="form-progress-bar" style={{ width: `${progressPercent}%` }} />
+            </div>
           </div>
+        ) : null}
+
+        {/* 多于一个区时才需要锚点（单区时锚点只会挡视线） */}
+        {sections.length > 1 ? (
+          <nav className="form-anchors" aria-label="表单分区" data-testid="form-anchors">
+            {sectionGroups.map((group) => (
+              <button
+                key={group.section.key}
+                type="button"
+                className="form-anchor"
+                data-testid={`form-anchor-${group.section.key}`}
+                onClick={() => jumpToSection(group.section.key)}
+              >
+                {group.section.title || `第 ${group.index + 1} 段`}
+              </button>
+            ))}
+          </nav>
         ) : null}
 
         <section className="card meta-card">
@@ -968,6 +1199,7 @@ export function FormPage({ formType }: FormPageProps) {
             onChange={handleTeamChange}
             disabled={submitting}
             onRetry={() => setTeamsNonce((n) => n + 1)}
+            onMark={handleMarkTeam}
           />
 
           {formType === 'on_field' ? (
@@ -1058,41 +1290,82 @@ export function FormPage({ formType }: FormPageProps) {
           </>
         ) : null}
 
-        {hasCore ? (
-          <>
-            {coreFields.map(renderFieldCard)}
-
-            {moreFields.length > 0 ? (
-              <>
-                <button
-                  type="button"
-                  className={`more-toggle${moreOpen ? ' is-open' : ''}`}
-                  aria-expanded={moreOpen}
-                  aria-controls="more-fields"
-                  data-testid="more-toggle"
-                  disabled={submitting}
-                  onClick={() => setMoreOpen((open) => !open)}
-                >
-                  <span className="more-toggle-label">更多（视情况填写）</span>
-                  <span className="more-count">{moreFields.length} 题</span>
-                  <span className="more-chevron" aria-hidden="true">
-                    ▾
-                  </span>
-                </button>
-                <div
-                  id="more-fields"
-                  className="more-fields"
-                  data-testid="more-fields"
-                  hidden={!moreOpen}
-                >
-                  {moreOpen ? moreFields.map(renderFieldCard) : null}
+        {/* docs/14 §5.1 + D-125：按分区渲染，每区「常显题」平铺、core:false 收进本区折叠组 */}
+        {sectionGroups.map((group) => {
+          if (group.all.length === 0) return null;
+          const open = sectionOpen(group.section.key, group.index);
+          const collapsible = sections.length > 1;
+          const moreKey = `more:${group.section.key}`;
+          const moreOpenHere = moreOpen[moreKey] ?? false;
+          return (
+            <section
+              className="form-section"
+              key={group.section.key}
+              id={`form-section-${group.section.key}`}
+              data-testid={`form-section-${group.section.key}`}
+            >
+              {group.section.title ? (
+                <div className={`form-section-head${open ? '' : ' is-collapsed'}`}>
+                  <div className="form-section-copy">
+                    <h2 className="form-section-title">{group.section.title}</h2>
+                    {group.section.hint ? (
+                      <p className="form-section-hint">{group.section.hint}</p>
+                    ) : null}
+                  </div>
+                  <span className="form-section-count">{group.all.length} 题</span>
+                  {collapsible ? (
+                    <button
+                      type="button"
+                      className="link-btn"
+                      aria-expanded={open}
+                      data-testid={`section-toggle-${group.section.key}`}
+                      onClick={() => toggleSection(group.section.key, group.index)}
+                    >
+                      {open ? '收起' : '展开'}
+                    </button>
+                  ) : null}
                 </div>
-              </>
-            ) : null}
-          </>
-        ) : (
-          fields.map(renderFieldCard)
-        )}
+              ) : null}
+
+              <div className="form-section-body" hidden={!open}>
+                {group.core.map(renderFieldCard)}
+
+                {group.more.length > 0 ? (
+                  <>
+                    <button
+                      type="button"
+                      className={`more-toggle${moreOpenHere ? ' is-open' : ''}`}
+                      aria-expanded={moreOpenHere}
+                      aria-controls={`more-fields-${group.section.key}`}
+                      data-testid="more-toggle"
+                      disabled={submitting}
+                      onClick={() =>
+                        setMoreOpen((previous) => ({ ...previous, [moreKey]: !moreOpenHere }))
+                      }
+                    >
+                      <span className="more-toggle-label">{moreGroupLabel}</span>
+                      <span className="more-count">{group.more.length} 题</span>
+                      <span className="more-chevron" aria-hidden="true">
+                        ▾
+                      </span>
+                    </button>
+                    <div
+                      id={`more-fields-${group.section.key}`}
+                      className="more-fields"
+                      data-testid="more-fields"
+                      hidden={!moreOpenHere}
+                    >
+                      {moreOpenHere ? group.more.map(renderFieldCard) : null}
+                    </div>
+                  </>
+                ) : null}
+              </div>
+            </section>
+          );
+        })}
+
+        {/* D-140：现场一句话固定在所有分区之后、「清空本表」与提交按钮之前 */}
+        {trailingFields.map(renderFieldCard)}
 
         {fields.length === 0 ? (
           <div className="empty-block">这张表单没有可显示的题目，请联系管理员检查后端配置。</div>

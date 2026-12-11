@@ -9,16 +9,24 @@ export interface NumberWheelProps {
   value: unknown;
   onChange: (next: string | undefined) => void;
   disabled?: boolean;
+  /** 配置里的 `step`：只决定滚轮一格跳多少，不影响输入框能填什么（docs/03 §10.1） */
+  step?: number;
 }
 
 /**
  * 滚轮步长：范围太宽时 1 → 5 → 25 … 放大，保证最多约 101 格。
  * 0–100（命中率）保持逐 1；0–500（得分）每格 5，精确值用旁边输入框填（D-121）。
+ * 配置里显式给了 `step`（v0.2，docs/03 §10.1）就以它为准；只有它会撑出 >101 格时才继续放大，
+ * 免得手机上滚出几百格。**这个值只影响滚轮，输入框永远接受任意数值。**
  */
-export function wheelStep(min: number, max: number): number {
+export function wheelStep(min: number, max: number, configuredStep?: number): number {
   const span = max - min;
-  let step = 1;
-  while (Math.floor(span / step) + 1 > 101) step *= 5;
+  const explicit =
+    typeof configuredStep === 'number' && Number.isFinite(configuredStep) && configuredStep > 0
+      ? configuredStep
+      : null;
+  let step = explicit ?? 1;
+  while (Math.floor(span / step) + 1 > 101) step *= explicit ? 2 : 5;
   return step;
 }
 
@@ -28,7 +36,7 @@ function rawNumber(value: unknown): string {
 }
 
 /** 密码箱式滚轮：上下滑动选数字，首格「未填」表示未观察（D-121） */
-export function NumberWheel({ field, value, onChange, disabled }: NumberWheelProps) {
+export function NumberWheel({ field, value, onChange, disabled, step: configuredStep }: NumberWheelProps) {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const settleTimer = useRef<number | null>(null);
 
@@ -37,11 +45,11 @@ export function NumberWheel({ field, value, onChange, disabled }: NumberWheelPro
 
   const options = useMemo(() => {
     if (min === null || max === null || max < min) return [];
-    const step = wheelStep(min, max);
+    const step = wheelStep(min, max, configuredStep);
     const list: number[] = [];
     for (let n = min; n <= max; n += step) list.push(n);
     return list;
-  }, [min, max]);
+  }, [min, max, configuredStep]);
 
   /** 当前值落在第几格：0 = 未填，i = options[i-1]（不在刻度上的值取最近一格） */
   const activeIndex = useMemo(() => {

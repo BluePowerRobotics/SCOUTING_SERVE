@@ -1,5 +1,6 @@
 import { ApiError } from '../api/client';
 import type {
+  ChoiceOption,
   DotsValue,
   FieldDef,
   FieldValue,
@@ -29,6 +30,64 @@ export function isFieldVisible(field: FieldDef): boolean {
 
 export function visibleFields(fields: FieldDef[]): FieldDef[] {
   return fields.filter(isFieldVisible);
+}
+
+/** 取值比较用：多选排序后拼串，其余直接比。 */
+function normalizeForCompare(value: FieldValue): string {
+  if (value === undefined || value === null) return '';
+  if (Array.isArray(value)) {
+    const items = (value as unknown[]).map((item) => {
+      if (item && typeof item === 'object' && 'points' in (item as Record<string, unknown>)) {
+        return JSON.stringify((item as PathValue).points);
+      }
+      return String(item);
+    });
+    return items.slice().sort().join('|');
+  }
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  return String(value);
+}
+
+function matchesAny(value: FieldValue, candidates: unknown[]): boolean {
+  const mine = normalizeForCompare(value);
+  if (mine === '') return false;
+  return candidates.some((candidate) => normalizeForCompare(candidate as FieldValue) === mine);
+}
+
+/**
+ * 联动隐藏（docs/03 §10.1 `hidden_when`）：**只由前端执行**。
+ * - `in`：被引用字段的当前值落在数组里 → 隐藏
+ * - `not_in`：被引用字段的当前值不在数组里 → 隐藏
+ * - 两个都给时按「任一命中即隐藏」（OR）处理，后端不会同时给，按最保守的语义实现。
+ * - 被引用字段本身没填（未观察）时：`in` 不隐藏、`not_in` 隐藏——
+ *   因为 `not_in` 的语义是「只有这些取值时才显示」，空值不属于任何取值。
+ */
+export function isHiddenByLinkage(field: FieldDef, values: FormValues): boolean {
+  const rule = field.hidden_when;
+  if (!rule || !rule.field) return false;
+  const current = values[rule.field];
+  const empty = current === undefined || current === null || current === '';
+
+  if (Array.isArray(rule.in) && rule.in.length > 0) {
+    if (!empty && matchesAny(current, rule.in)) return true;
+  }
+  if (Array.isArray(rule.not_in) && rule.not_in.length > 0) {
+    if (empty || !matchesAny(current, rule.not_in)) return true;
+  }
+  return false;
+}
+
+/**
+ * 该字段此刻是否应该渲染：`visible:false` / 选项为空 / 被 `hidden_when` 收起，都算不渲染。
+ * 注意：隐藏 ≠ 清空。已填的值保留在 `values` 里，只是**不发送**（见 `buildPayload`）。
+ */
+export function isFieldRenderable(field: FieldDef, values: FormValues): boolean {
+  return isFieldVisible(field) && !isHiddenByLinkage(field, values);
+}
+
+/** 按联动条件过滤出此刻可渲染的字段。 */
+export function renderableFields(fields: FieldDef[], values: FormValues): FieldDef[] {
+  return fields.filter((field) => isFieldRenderable(field, values));
 }
 
 export function roundCoord(value: number): number {
@@ -67,7 +126,12 @@ export function normalizeDotsValue(value: FieldValue): DotsValue {
  * - number 的 0 是有效回答，保留
  * - boolean 的 false 是有效回答，保留
  * - image 不进 payload（走两阶段上传，契约 §5）
- * - 编辑场下沟通档案时 includeEmptyAsNull=true：显式 null 用于把旧值清回「未观察」（D-084）
+ * - 编辑赛前观察档案时 includeEmptyAsNull=true：显式 null 用于把旧值清回「未观察」（D-084）
+ *
+ * **联动隐藏口径（docs/03 §10.1 / D-124）**：被 `hidden_when` 收起的字段，
+ * 即使之前填过值也**一律不发送**（连 includeEmptyAsNull 的 null 也不发）——
+ * 用户已经用联动条件声明了「这种情况不适用」，再送上去会污染统计；
+ * 但值仍留在表单状态里，改回条件后原样恢复。
  */
 export function buildPayload(
   fields: FieldDef[],
@@ -77,6 +141,8 @@ export function buildPayload(
   const out: Record<string, unknown> = {};
 
   for (const field of visibleFields(fields)) {
+    // 联动隐藏的题：不发送（含 null），口径见上方注释
+    if (isHiddenByLinkage(field, values)) continue;
     const value = values[field.key];
     const empty = isEmptyValue(field, value);
     if (empty) {
@@ -202,4 +268,76 @@ export function checkNumber(field: FieldDef, rawValue: FieldValue): NumberCheck 
     (field.min !== undefined && field.min !== null && num < field.min) ||
     (field.max !== undefined && field.max !== null && num > field.max);
   return { invalid: false, negative, outOfRange };
+}
+
+/* ------------------------------------------------------------------ */
+/* 分区 / 折叠组 / 选项分组（docs/03 §10.1）                            */
+/* ------------------------------------------------------------------ */
+
+export interface FormSectionLike {
+  key: string;
+  title: string;
+  hint?: string;
+}
+
+export const DEFAULT_MORE_GROUP_LABEL = '更多（可选）';
+export const DEFAULT_OTHER_GROUP_LABEL = '其他';
+
+/** 表单分区：没配 `sections` 时退化成单区（key 固定，前端内部用）。 */
+export function resolveSections(sections: FormSectionLike[] | undefined): FormSectionLike[] {
+  if (Array.isArray(sections) && sections.length > 0) {
+    return sections.filter((section) => section && typeof section.key === 'string' && section.key);
+  }
+  return [{ key: 'default', title: '' }];
+}
+
+/** 字段归属的区 key：没写 `section` 或写了个不存在的区 → 第一区。 */
+export function sectionKeyOf(field: FieldDef, sections: FormSectionLike[]): string {
+  const first = sections[0]?.key ?? 'default';
+  if (!field.section) return first;
+  return sections.some((section) => section.key === field.section) ? field.section : first;
+}
+
+/**
+ * 「+」补充文字的上送形状（D-139）：`{"字段key":"补充文字"}`。
+ * - 空白内容不发送（空字符串等同删除，见 docs/03 §10.2）
+ * - 超过 2000 字符按 2000 截断（服务端硬限制 `note_too_long`）
+ * - 只保留当前表单里存在、且没被联动隐藏的字段 key
+ */
+export const FIELD_NOTE_MAX_LENGTH = 2000;
+
+export function buildFieldNotes(
+  fields: FieldDef[],
+  notes: Record<string, string> | undefined,
+  values?: FormValues,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!notes) return out;
+  for (const field of visibleFields(fields)) {
+    if (values && isHiddenByLinkage(field, values)) continue;
+    const raw = notes[field.key];
+    if (typeof raw !== 'string') continue;
+    const text = raw.trim();
+    if (text === '') continue;
+    out[field.key] = text.slice(0, FIELD_NOTE_MAX_LENGTH);
+  }
+  return out;
+}
+
+/** 选项分组：`primary:true` 平铺一级；`group:"other"` 收进「其他」；其余也是普通一级选项。 */
+export interface OptionGroups {
+  /** 一级按钮：primary 或普通选项，按配置顺序。 */
+  top: ChoiceOption[];
+  /** 收进「其他」展开区的选项。 */
+  other: ChoiceOption[];
+}
+
+export function groupChoiceOptions(options: ChoiceOption[] | undefined): OptionGroups {
+  const top: ChoiceOption[] = [];
+  const other: ChoiceOption[] = [];
+  for (const option of options ?? []) {
+    if (option.group === 'other' && !option.primary) other.push(option);
+    else top.push(option);
+  }
+  return { top, other };
 }

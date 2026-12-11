@@ -1,4 +1,4 @@
-import type { FieldDef, FormValues } from '../api/types';
+import type { FieldDef, FieldNotes, FormValues } from '../api/types';
 
 /**
  * 填写中草稿：只存 localStorage，绝不发后端（离线也要能用）。
@@ -14,6 +14,8 @@ interface DraftRecord {
   /** 用户碰过、但当前为空的字段；可选，兼容没有该字段的旧 v:1 草稿 */
   cleared?: string[];
   matchLabel?: string;
+  /** 每题「+」补充文字（D-139）；可选，兼容旧草稿 */
+  fieldNotes?: FieldNotes;
 }
 
 export interface LoadedDraft {
@@ -25,6 +27,8 @@ export interface LoadedDraft {
   /** 有值的题数（不含 cleared；UI 的「N 项」= 恢复的有值题） */
   count: number;
   matchLabel?: string;
+  /** 每题「+」补充文字，无则空对象。 */
+  fieldNotes: FieldNotes;
 }
 
 export function makeDraftKey(formType: string, teamKey: string, member: string): string {
@@ -110,6 +114,23 @@ export function pickDraftValues(fields: FieldDef[], values: FormValues): FormVal
 }
 
 /**
+ * 只保留当前表单里存在、且内容非空的补充文字（`{"字段key":"文字"}`）。
+ * 空字符串不存，避免草稿里堆一堆空 key。
+ */
+export function pickDraftFieldNotes(fields: FieldDef[], fieldNotes: FieldNotes | undefined): FieldNotes {
+  const picked: FieldNotes = {};
+  if (!fieldNotes) return picked;
+  const known = new Set(fields.map((field) => field.key));
+  for (const [key, text] of Object.entries(fieldNotes)) {
+    if (!known.has(key)) continue;
+    if (typeof text !== 'string') continue;
+    if (text.trim() === '') continue;
+    picked[key] = text;
+  }
+  return picked;
+}
+
+/**
  * 草稿是「叠加」到服务器档案上的：只覆盖草稿里真实存在的 key，
  * 再把用户显式清空的 key 删掉。绝不能整体替换 values，否则服务器上
  * 有、草稿里没碰过的字段会在编辑态提交时被 null 删除。
@@ -139,9 +160,11 @@ export function saveDraft(
   values: FormValues,
   matchLabel?: string,
   touchedKeys: Iterable<string> = [],
+  fieldNotes?: FieldNotes,
 ): boolean {
   const key = makeDraftKey(formType, teamKey, member);
   const picked = pickDraftValues(fields, values);
+  const pickedNotes = pickDraftFieldNotes(fields, fieldNotes);
   const touched = new Set(touchedKeys);
   const cleared: string[] = [];
   for (const field of fields) {
@@ -150,13 +173,14 @@ export function saveDraft(
       cleared.push(field.key);
     }
   }
-  if (Object.keys(picked).length === 0 && cleared.length === 0) {
+  if (Object.keys(picked).length === 0 && cleared.length === 0 && Object.keys(pickedNotes).length === 0) {
     safeRemove(key);
     return true;
   }
   const record: DraftRecord = { v: 1, savedAt: Date.now(), values: picked };
   if (cleared.length > 0) record.cleared = cleared;
   if (matchLabel && matchLabel.trim()) record.matchLabel = matchLabel.trim();
+  if (Object.keys(pickedNotes).length > 0) record.fieldNotes = pickedNotes;
   try {
     return safeSet(key, JSON.stringify(record));
   } catch {
@@ -207,6 +231,10 @@ export function loadDraft(
   }
 
   const picked = pickDraftValues(fields, record.values as FormValues);
+  const pickedNotes = pickDraftFieldNotes(
+    fields,
+    (record.fieldNotes ?? undefined) as FieldNotes | undefined,
+  );
   const knownKeys = new Set(fields.filter((field) => field.type !== 'image').map((field) => field.key));
   const rawCleared = Array.isArray(record.cleared) ? record.cleared : [];
   // 只认当前表单里存在、且没有同时被写入 values 的 key；旧草稿没有 cleared 也兼容。
@@ -215,7 +243,7 @@ export function loadDraft(
       typeof item === 'string' && knownKeys.has(item) && !(item in picked),
   );
   const count = Object.keys(picked).length;
-  if (count === 0 && cleared.length === 0) {
+  if (count === 0 && cleared.length === 0 && Object.keys(pickedNotes).length === 0) {
     safeRemove(key);
     return null;
   }
@@ -230,6 +258,7 @@ export function loadDraft(
       typeof record.matchLabel === 'string' && record.matchLabel.trim()
         ? record.matchLabel.trim()
         : undefined,
+    fieldNotes: pickedNotes,
   };
 }
 

@@ -13,6 +13,22 @@ export type FieldType =
 export interface ChoiceOption {
   key: string;
   label: string;
+  /** §10.1：true = 平铺成一级按钮（不再收进「其他」展开区）。 */
+  primary?: boolean;
+  /** §10.1：`"other"` = 由「其他」按钮展开；缺省 = 普通选项。 */
+  group?: string;
+}
+
+/**
+ * 联动条件（docs/03 §10.1）。**只由前端执行**：满足即隐藏该题，
+ * 服务端不校验、也不会因为隐藏而拒收。
+ */
+export interface HiddenWhen {
+  field: string;
+  /** 被引用字段的当前值 ∈ 该数组时隐藏。 */
+  in?: unknown[];
+  /** 被引用字段的当前值 ∉ 该数组时隐藏。 */
+  not_in?: unknown[];
 }
 
 /**
@@ -39,6 +55,24 @@ export interface FieldDef {
   note?: string;
   /** D-118：附加子题 key。被引用的字段在该题下方折叠成「更多（可选）」，不进顶层必看/更多区。 */
   extras?: string[];
+  /** §10.1：所属分区 key（对应 FormDef.sections[].key）；缺省 = 第一区。 */
+  section?: string;
+  /** §10.1：是否显示「+」补充入口，缺省 true。 */
+  notes?: boolean;
+  /**
+   * §10.1：**只**控制数字转盘的步长；右侧精确输入框允许任意值，
+   * 前端不得把输入值 clamp 到 step（报表按原值显示）。
+   */
+  step?: number;
+  /** §10.1：联动隐藏条件。 */
+  hidden_when?: HiddenWhen;
+}
+
+/** §10.1：表单分区（缺省单区）。数组顺序即渲染顺序。 */
+export interface FormSection {
+  key: string;
+  title: string;
+  hint?: string;
 }
 
 export interface FormDef {
@@ -47,12 +81,24 @@ export interface FormDef {
   title?: string;
   description?: string;
   fields: FieldDef[];
+  /** §10.1：分区定义；缺省时按单区渲染。 */
+  sections?: FormSection[];
+  /** §10.1：`core:false` 的题收进这个折叠组，缺省「更多（可选）」。 */
+  more_group_label?: string;
+  /** §10.1：单选里 `group:"other"` 的选项收进这个按钮，缺省「其他」。 */
+  other_group_label?: string;
 }
 
 export interface FormsResponse {
   config_ver?: string;
   forms: Record<string, FormDef>;
 }
+
+/**
+ * 每题「+」补充文字（D-139 / §10.2）：形状 `{"字段key": "补充文字"}`。
+ * 单独一列，**不进 payload**，避免污染评分聚合。
+ */
+export type FieldNotes = Record<string, string>;
 
 export interface Team {
   team_key: string;
@@ -131,6 +177,9 @@ export interface SubmitResponse {
   saved?: boolean;
   pending_media?: boolean;
   superseded_ids?: number[];
+  /** §10.2（D-129）：软标记，不改变成功语义。 */
+  flagged?: boolean;
+  flag_reason?: string | null;
 }
 
 export interface PatchResponse {
@@ -198,13 +247,60 @@ export interface TacticSummaryItem {
   count: number;
 }
 
+/** 一条打点/路径集合（`{points:[[x,y],…]}`），与 `PathValue`/`DotsValue` 同形。 */
+export interface TacticZoneDots {
+  points: NormPoint[];
+}
+
+/** §10.6：`picks[]` 的原始逐场数据（不做聚合，最多最近 5 场）。 */
+export interface TacticPick {
+  response_id?: number;
+  match_label?: string | null;
+  created_at?: string | null;
+  /** 文字路线标签（旧 `auto_path_id`，保留作标签）。 */
+  auto_path_id?: string | null;
+  auto_paths?: PathValue[];
+  teleop_paths?: PathValue[];
+  pollen_zone_dots?: DotsValue[];
+  nectar_zone_dots?: DotsValue[];
+  defense_points?: DotsValue[];
+  collision_effect?: string[];
+  teleop_cycles?: number | null;
+  [key: string]: unknown;
+}
+
+/** §10.6：耐撞症状计数（选了几个人的 `collision_effect`）。 */
+export interface TacticCollisionSymptoms {
+  yaw?: number;
+  drop?: number;
+  tip_over?: number;
+  [key: string]: unknown;
+}
+
+/** §10.6：热区（本轮允许为空，前端可直接用 `picks[].*_zone_dots` 合并画图）。 */
+export interface TacticHotZones {
+  pollen?: TacticZoneDots[];
+  nectar?: TacticZoneDots[];
+}
+
+export interface TacticNotes {
+  /** 最近一场 `summary` 原文。 */
+  summary?: string | null;
+  /** 这些场次 `field_notes` 的并集（同 key 取最新）。 */
+  field_notes?: FieldNotes;
+}
+
 export interface TacticOpponent {
   team_key: string;
   team_name?: string | null;
+  is_ally?: boolean | null;
   images?: string[];
   image_items?: TacticImageItem[];
+  /** @deprecated §10.6：前端本轮切到 `picks`/`hot_zones` 等扁平字段。 */
   capabilities?: TacticCapabilities;
+  /** @deprecated §10.6 */
   paths?: { on_field?: TacticPath[] };
+  /** @deprecated §10.6 */
   conflicts?: TacticConflict[];
   profile?: Record<string, unknown>;
   /** 去重后的「看过几场」，与 record_count（记录条数）不是一回事。 */
@@ -223,6 +319,23 @@ export interface TacticOpponent {
   tap_points_total?: number;
   conflicts_total?: number;
   summaries_total?: number;
+
+  /* ---- §10.6 v0.2 新增（扁平数据，供简报 6 块直接画） ---- */
+  picks?: TacticPick[];
+  /** `flower_owned`（是否主动占花）在最近 5 场里的比例，`n` 同口径。 */
+  flower_rate?: number | null;
+  flower_n?: number | null;
+  collision_score?: number | null;
+  collision_symptoms?: TacticCollisionSymptoms;
+  defense_points?: TacticZoneDots[];
+  hot_zones?: TacticHotZones;
+  /** TODO(自动路线标注发射点)：本期恒 `[]`。 */
+  auto_launch_zones?: TacticZoneDots[];
+  teleop_paths?: PathValue[];
+  /** **仅 `is_ally=true` 返回**；对手恒 `[]`（D-142）。 */
+  auto_paths?: PathValue[];
+  photos?: TacticImageItem[];
+  notes?: TacticNotes;
 }
 
 /** 我方队号与同场队伍的关系：self=我方，ally=同盟（同色），opponent=对手（异色）。 */
@@ -293,13 +406,156 @@ export interface AppSettings {
   my_team_keys?: string[];
 }
 
+/* ------------------------------------------------------------------ */
+/* 报告（docs/03 §10.4 / §10.5 / §10.7）                                */
+/* ------------------------------------------------------------------ */
+
+/** 报告行的队伍分类：我方同盟 / 对手 / 未标记（由 team.is_ally / is_rival 推出）。 */
+export type ReportCategory = 'ally' | 'rival' | 'unknown';
+
+/** 人工选盟标记（D-132，`team_pick` 表）。 */
+export type PickStatus = 'candidate' | 'picked' | 'excluded';
+
+export interface ReportPick {
+  status?: PickStatus | null;
+  /** 1–5 星；null = 没打星。 */
+  stars?: number | null;
+  note?: string | null;
+  updated_by?: string | null;
+  updated_at?: string | null;
+}
+
+export interface ReportPhoto {
+  rel_path?: string | null;
+  thumb_rel_path?: string | null;
+}
+
+/**
+ * `GET /api/report/overview` 的一行（docs/03 §10.4 的 16 列）。
+ * 硬规则：**无数据一律 null，绝不返回 0**；`*_n` 是参与该格统计的场次数。
+ */
 export interface ReportRow {
+  team_key?: string;
+  team_name?: string | null;
+  category?: ReportCategory;
+  match_order?: number | null;
+  photo?: ReportPhoto | null;
+  drivetrain?: string | null;
+  auto_stability?: number | null;
+  auto_stability_n?: number | null;
+  avg_teleop_cycles?: number | null;
+  avg_teleop_cycles_n?: number | null;
+  last60_flower?: boolean | null;
+  last60_flower_rate?: number | null;
+  last60_flower_n?: number | null;
+  avg_pollen_accuracy?: number | null;
+  avg_pollen_accuracy_n?: number | null;
+  avg_nectar_accuracy?: number | null;
+  avg_nectar_accuracy_n?: number | null;
+  avg_total_accuracy?: number | null;
+  avg_total_accuracy_n?: number | null;
+  collision_score?: number | null;
+  collision_score_n?: number | null;
+  defense_score?: number | null;
+  defense_score_n?: number | null;
+  speed_score?: number | null;
+  speed_score_n?: number | null;
+  /** TODO(未接官网)：本期恒 null。 */
+  rp_estimate?: number | null;
+  pick?: ReportPick | null;
+  /** TODO(近远端口径未定)：本期恒 null / 0。 */
+  avg_near_accuracy?: number | null;
+  avg_near_accuracy_n?: number | null;
+  avg_far_accuracy?: number | null;
+  avg_far_accuracy_n?: number | null;
+  /** 非列，详情/排序用。 */
+  record_count?: number | null;
+  avg_score?: number | null;
+  can_shoot_large?: boolean | null;
+  /** 后端将来加字段时不让前端崩。 */
   [key: string]: unknown;
 }
 
 export interface ReportOverview {
+  generated_at?: string;
   columns?: string[];
   rows?: ReportRow[];
+  [key: string]: unknown;
+}
+
+/** `PUT /api/report/pick/{team_key}` 的请求体；三键全空 = 清除标记。 */
+export interface ReportPickBody {
+  status?: PickStatus | null;
+  stars?: number | null;
+  note?: string | null;
+  updated_by?: string;
+}
+
+export interface ReportPickResult {
+  team_key: string;
+  pick?: ReportPick | null;
+}
+
+/** `GET /api/report/team/{team_key}`：matches[] 与 aggregate 的 v0.2 增量。 */
+export interface ReportTeamMatch {
+  response_id?: number;
+  form_type?: string;
+  match_label?: string | null;
+  submitter?: string | null;
+  created_at?: string | null;
+  payload?: Record<string, unknown> | null;
+  /** §10.5：无补充时为空对象 `{}`。 */
+  field_notes?: FieldNotes;
+  [key: string]: unknown;
+}
+
+export interface ReportTeamAggregate {
+  auto_stability?: number | null;
+  auto_stability_n?: number | null;
+  avg_teleop_cycles?: number | null;
+  avg_teleop_cycles_n?: number | null;
+  last60_flower?: boolean | null;
+  last60_flower_rate?: number | null;
+  last60_flower_n?: number | null;
+  collision_score?: number | null;
+  collision_score_n?: number | null;
+  defense_score?: number | null;
+  defense_score_n?: number | null;
+  speed_score?: number | null;
+  speed_score_n?: number | null;
+  avg_near_accuracy?: number | null;
+  avg_near_accuracy_n?: number | null;
+  avg_far_accuracy?: number | null;
+  avg_far_accuracy_n?: number | null;
+  rp_estimate?: number | null;
+  pick?: ReportPick | null;
+  [key: string]: unknown;
+}
+
+/** `GET /api/report/team/{team_key}` 的 profile（§10.5：增补充说明）。 */
+export interface ReportTeamProfile {
+  /** 取自最新一场 `off_field` 记录的补充说明；无则不存在/空对象。 */
+  field_notes?: FieldNotes;
+  [key: string]: unknown;
+}
+
+/**
+ * `GET /api/report/team/{team_key}` 的整包（docs/03 §10.5）。
+ * 旧键 `images` / `profile_edited_by` / `field_conflicts` 等保留，不跟着改。
+ */
+export interface ReportTeam {
+  team?: Team;
+  images?: string[];
+  image_items?: ReportPhoto[];
+  profile?: ReportTeamProfile | null;
+  /** 冗余一份 profile 的补充说明（后端同时给两处）。 */
+  profile_field_notes?: FieldNotes;
+  profile_id?: number | null;
+  profile_updated_at?: string | null;
+  profile_edited_by?: string | null;
+  matches?: ReportTeamMatch[];
+  aggregate?: ReportTeamAggregate | null;
+  field_conflicts?: Record<string, unknown> | null;
   [key: string]: unknown;
 }
 
@@ -332,6 +588,8 @@ export interface SubmitPayload {
   match_label?: string;
   submitter: string;
   payload: Record<string, unknown>;
+  /** §10.2（D-139）：每题「+」补充文字，**不进 payload**。空对象可不传。 */
+  field_notes?: FieldNotes;
 }
 
 export interface ResponsesQuery {
@@ -356,6 +614,8 @@ export interface RawResponseItem {
   is_superseded?: boolean | number;
   pending_media?: boolean | number;
   flagged?: boolean | number;
+  /** §10.9：每题「+」补充文字单独一列，形状 `{"字段key":"补充文字"}`，不进 payload。 */
+  field_notes?: FieldNotes | null;
   [key: string]: unknown;
 }
 

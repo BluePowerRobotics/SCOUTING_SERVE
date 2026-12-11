@@ -103,6 +103,9 @@ export function ImageField({ field, files, onChange, disabled }: Props) {
         </ul>
       ) : null}
       {localError ? <p className="field-error">{localError}</p> : null}
+      <p className="field-hint">
+        照片不强制：0 张也能提交，之后还能补拍补传（最多 {maxCount} 张）。
+      </p>
       <p className="field-hint">提交时先保存文字，再自动上传照片；网络差也不会把整张表单弄丢。</p>
     </div>
   );

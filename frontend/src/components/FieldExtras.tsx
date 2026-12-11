@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { FieldDef, FieldValue, FormImages, FormValues } from '../api/types';
+import type { FieldDef, FieldNotes, FieldValue, FormImages, FormValues } from '../api/types';
 import { FieldRenderer } from './FieldRenderer';
 
 interface FieldExtrasProps {
@@ -11,6 +11,11 @@ interface FieldExtrasProps {
   onValueChange: (key: string, value: FieldValue) => void;
   onImagesChange: (key: string, files: File[]) => void;
   disabled?: boolean;
+  /** 子题的「+」补充文字，与主表同源（`field_notes`） */
+  fieldNotes?: FieldNotes;
+  onNoteChange?: (key: string, text: string) => void;
+  /** 单选「其他」展开按钮文字（form 级 `other_group_label`） */
+  otherGroupLabel?: string;
 }
 
 /**
@@ -25,6 +30,9 @@ export function FieldExtras({
   onValueChange,
   onImagesChange,
   disabled,
+  fieldNotes,
+  onNoteChange,
+  otherGroupLabel,
 }: FieldExtrasProps) {
   const [open, setOpen] = useState(false);
 
@@ -63,6 +71,9 @@ export function FieldExtras({
                 onValueChange={onValueChange}
                 onImagesChange={onImagesChange}
                 disabled={disabled}
+                noteText={fieldNotes?.[field.key]}
+                onNoteChange={onNoteChange}
+                otherGroupLabel={otherGroupLabel}
               />
             ))
           : null}

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { Team } from '../api/types';
+import { toUserMessage } from '../lib/fields';
 
 interface Props {
   teams: Team[];
@@ -9,7 +10,14 @@ interface Props {
   onChange: (teamKey: string) => void;
   disabled?: boolean;
   onRetry?: () => void;
+  /**
+   * 「对手 / 队友」标记（docs/14 §5.1）：由父组件调 `PATCH /api/teams/{team_key}`，
+   * 成功后父组件把新 teams 传回来，这里就地显示标记态。
+   */
+  onMark?: (teamKey: string, patch: { is_rival?: boolean; is_ally?: boolean }) => Promise<void>;
 }
+
+const TEAM_KEY_RE = /^\d{4,5}$/;
 
 export function TeamPicker({
   teams,
@@ -19,13 +27,39 @@ export function TeamPicker({
   onChange,
   disabled,
   onRetry,
+  onMark,
 }: Props) {
   const [manual, setManual] = useState(false);
+  const [marking, setMarking] = useState<'' | 'rival' | 'ally'>('');
+  const [markError, setMarkError] = useState('');
   const selected = useMemo(
     () => teams.find((team) => team.team_key === value),
     [teams, value],
   );
   const showManual = manual || teams.length === 0;
+
+  const isRival = selected?.is_rival === true;
+  const isAlly = selected?.is_ally === true;
+  const canMark = typeof onMark === 'function' && TEAM_KEY_RE.test(value);
+
+  const mark = async (kind: 'rival' | 'ally') => {
+    if (!onMark || marking) return;
+    setMarkError('');
+    setMarking(kind);
+    try {
+      if (kind === 'rival') {
+        // 对手与我方互斥：标成对手时顺手取消「我方」，否则两边都真
+        await onMark(value, isRival ? { is_rival: false } : { is_rival: true, is_ally: false });
+      } else {
+        await onMark(value, isAlly ? { is_ally: false } : { is_ally: true, is_rival: false });
+      }
+    } catch (cause) {
+      // 失败必须看得见：漏消息给用户人话，兜底提示「标记没成功」，不让页面静默
+      setMarkError(`${toUserMessage(cause)}（标记没保存，可以再点一次）`);
+    } finally {
+      setMarking('');
+    }
+  };
 
   return (
     <div className="team-picker">
@@ -100,6 +134,37 @@ export function TeamPicker({
           </div>
         </>
       )}
+
+      {canMark ? (
+        <div className="team-mark-row" data-testid="team-mark-row">
+          <span className="field-hint">这支队是：</span>
+          <button
+            type="button"
+            className={`team-mark-btn${isRival ? ' is-on is-rival' : ''}`}
+            aria-pressed={isRival}
+            disabled={disabled || marking !== ''}
+            data-testid="mark-rival"
+            onClick={() => void mark('rival')}
+          >
+            {marking === 'rival' ? '标记中…' : isRival ? '✓ 对手' : '对手'}
+          </button>
+          <button
+            type="button"
+            className={`team-mark-btn${isAlly ? ' is-on is-ally' : ''}`}
+            aria-pressed={isAlly}
+            disabled={disabled || marking !== ''}
+            data-testid="mark-ally"
+            onClick={() => void mark('ally')}
+          >
+            {marking === 'ally' ? '标记中…' : isAlly ? '✓ 队友' : '队友'}
+          </button>
+        </div>
+      ) : null}
+      {markError ? (
+        <p className="field-error" role="alert" data-testid="team-mark-error">
+          {markError}
+        </p>
+      ) : null}
     </div>
   );
 }

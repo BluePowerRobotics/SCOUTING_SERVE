@@ -1,6 +1,7 @@
 import type {
   AppSettings,
   BackupResult,
+  FieldNotes,
   FormsResponse,
   HealthResponse,
   ImageUploadResult,
@@ -10,6 +11,9 @@ import type {
   PatchResponse,
   ReloadConfigResult,
   ReportOverview,
+  ReportPickBody,
+  ReportPickResult,
+  ReportTeam,
   ScheduleResponse,
   ResponsesList,
   ResponsesQuery,
@@ -363,9 +367,32 @@ export function createResponse(body: SubmitPayload): Promise<SubmitResponse> {
 
 export function patchResponse(
   id: number,
-  body: { payload: Record<string, unknown>; edited_by: string },
+  body: {
+    payload?: Record<string, unknown>;
+    edited_by: string;
+    /** §10.3：整对象浅合并；`null` 删该 key，未出现的 key 不动。 */
+    field_notes?: FieldNotes | Record<string, string | null>;
+  },
 ): Promise<PatchResponse> {
   return request<PatchResponse>(`/responses/${id}`, { method: 'PATCH', body });
+}
+
+/**
+ * 补量（契约 §4，docs/03 §10.3）：`off_field` 走编辑态、`on_field` 新建一条。
+ * `field_notes` 与 PATCH 同口径浅合并。
+ */
+export function refillResponse(
+  id: number,
+  body: {
+    payload?: Record<string, unknown>;
+    edited_by: string;
+    field_notes?: FieldNotes | Record<string, string | null>;
+  },
+): Promise<{ id: number; mode: 'edit' | 'new' }> {
+  return request<{ id: number; mode: 'edit' | 'new' }>(`/responses/${id}/refill`, {
+    method: 'POST',
+    body,
+  });
 }
 
 export function uploadImages(id: number, files: File[]): Promise<ImageUploadResult> {
@@ -397,8 +424,43 @@ export function getResponses(query: ResponsesQuery, signal?: AbortSignal): Promi
 /* 报告                                                                */
 /* ------------------------------------------------------------------ */
 
-export function getReportOverview(signal?: AbortSignal): Promise<ReportOverview> {
-  return request<ReportOverview>('/report/overview', { signal, timeoutMs: 15000 });
+/**
+ * 报告总表（docs/03 §10.4，16 列）。
+ * `category` 可选：`ally`/`rival`/`all`；后端不支持时传了也无害（缺省 all）。
+ */
+export function getReportOverview(
+  options: { category?: string; matchLabel?: string } | AbortSignal = {},
+  signal?: AbortSignal,
+): Promise<ReportOverview> {
+  // 兼容旧调用 getReportOverview(signal)
+  const opts = options instanceof AbortSignal ? {} : options;
+  const sig = options instanceof AbortSignal ? options : signal;
+  return request<ReportOverview>(
+    `/report/overview${buildQuery({ category: opts.category, match_label: opts.matchLabel })}`,
+    { signal: sig, timeoutMs: 15000 },
+  );
+}
+
+/**
+ * 单队详情（docs/03 §10.5）：`matches[]` 每场带 `field_notes`，`aggregate` 与总表同口径。
+ * 队伍不存在时后端 404 `TEAM_NOT_FOUND`，`request` 会抛 ApiError。
+ */
+export function getReportTeam(teamKey: string, signal?: AbortSignal): Promise<ReportTeam> {
+  return request<ReportTeam>(`/report/team/${encodeURIComponent(teamKey)}`, {
+    signal,
+    timeoutMs: 15000,
+  });
+}
+
+/**
+ * 人工选盟标记（docs/03 §10.7，D-132）：`PUT /api/report/pick/{team_key}`。
+ * 三键全空 = 清除该队标记，响应里 `pick` 为 `null`。
+ */
+export function putReportPick(teamKey: string, body: ReportPickBody): Promise<ReportPickResult> {
+  return request<ReportPickResult>(`/report/pick/${encodeURIComponent(teamKey)}`, {
+    method: 'PUT',
+    body,
+  });
 }
 
 /** 下一场对手情报（契约 §6 战术板）；没有我方下一场时 next_match 为 null。

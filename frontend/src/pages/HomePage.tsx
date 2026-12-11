@@ -9,35 +9,28 @@ import { useMembers } from '../state/members';
 import { visibleFields } from '../lib/fields';
 
 interface FormEntry {
-  formType: 'on_field' | 'off_field' | 'direct';
+  formType: 'on_field' | 'off_field';
   to: string;
   fallbackLabel: string;
   fallbackDesc: string;
   icon: string;
 }
 
-// 路由与 form_type 是契约固定值；按钮文案优先用服务器配置里的 label
+// 路由与 form_type 是契约固定值；按钮文案优先用服务器配置里的 label（docs/03 §10.8 / D-124）
 const FORM_ENTRIES: FormEntry[] = [
   {
     formType: 'on_field',
     to: '/form/on_field',
-    fallbackLabel: '场上观察',
+    fallbackLabel: '赛中观察',
     fallbackDesc: '看台上记单队一场',
     icon: '👁',
   },
   {
     formType: 'off_field',
     to: '/form/off_field',
-    fallbackLabel: '场下沟通',
-    fallbackDesc: 'Pits 区访谈，一队一份档案',
+    fallbackLabel: '赛前观察',
+    fallbackDesc: 'Pits 区看机器人，一队一份档案',
     icon: '💬',
-  },
-  {
-    formType: 'direct',
-    to: '/form/direct',
-    fallbackLabel: '直接交流',
-    fallbackDesc: '全题型测试表单',
-    icon: '🤝',
   },
 ];
 
@@ -193,6 +186,13 @@ export function HomePage() {
             <span>
               <strong>赛程表</strong>
               <small>全部场次 · 时间 · 我方比赛高亮</small>
+            </span>
+          </Link>
+          <Link className="home-link" to="/memo" data-testid="nav-memo">
+            <span aria-hidden="true">📝</span>
+            <span>
+              <strong>备忘</strong>
+              <small>临场提醒 · 按队伍或全局记</small>
             </span>
           </Link>
           <Link className="home-link" to="/report">

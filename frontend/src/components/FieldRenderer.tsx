@@ -1,4 +1,6 @@
+import { useEffect, useId, useRef, useState } from 'react';
 import type { FieldDef, FieldValue, FormImages } from '../api/types';
+import { FIELD_NOTE_MAX_LENGTH } from '../lib/fields';
 import { BooleanField } from './fields/BooleanField';
 import { ImageField } from './fields/ImageField';
 import { MultiChoiceField } from './fields/MultiChoiceField';
@@ -15,9 +17,19 @@ interface FieldRendererProps {
   onValueChange: (key: string, value: FieldValue) => void;
   onImagesChange: (key: string, files: File[]) => void;
   disabled?: boolean;
+  /** 该题「+」补充文字（D-139）。不传 = 不显示「+」按钮。 */
+  noteText?: string;
+  /** 补充文字改动回调；不传则不显示「+」按钮（例如 FieldExtras 里的子题）。 */
+  onNoteChange?: (key: string, text: string) => void;
+  /** 单选「其他」展开按钮的文字，来自 form 级 `other_group_label`（docs/03 §10.1）。 */
+  otherGroupLabel?: string;
 }
 
-/** 题型 → 组件的唯一分发表（题型枚举来自契约，题目本身来自服务器） */
+/**
+ * 题型 → 组件的唯一分发表（题型枚举来自契约，题目本身来自服务器）。
+ * 右上角的「+」（30×30）是每题补充文字入口（D-139）：内容存 `field_notes[fieldKey]`，
+ * **不进 payload**；`field.notes === false` 时由配置显式关掉。
+ */
 export function FieldRenderer({
   field,
   value,
@@ -25,27 +37,83 @@ export function FieldRenderer({
   onValueChange,
   onImagesChange,
   disabled,
+  noteText,
+  onNoteChange,
+  otherGroupLabel,
 }: FieldRendererProps) {
-  const required = field.required === true;
+  // 照片不强制（docs/03 §10.1 / D-144）：图片走独立上传端点，连「必填」标签都不该出现
+  const required = field.required === true && field.type !== 'image';
+  const notesEnabled = field.notes !== false && typeof onNoteChange === 'function';
+  const note = typeof noteText === 'string' ? noteText : '';
+  const hasNote = note.trim() !== '';
+  // 默认收起；已有内容时默认展开，避免「写了却看不见」。
+  const [open, setOpen] = useState(hasNote);
+  const areaRef = useRef<HTMLTextAreaElement | null>(null);
+  const noteId = useId();
+
+  // 从草稿/服务器档案回填出补充文字时，把已写的内容摊开显示
+  useEffect(() => {
+    if (hasNote) setOpen(true);
+  }, [hasNote]);
 
   return (
     <section
       className="field-card"
       data-testid={`field-${field.key}`}
       data-field-type={field.type}
-      data-core={field.core === true ? 'true' : 'false'}
+      data-core={field.core === false ? 'false' : 'true'}
     >
       <div className="field-head">
         <h3 className="field-label">{field.label}</h3>
         {required ? <span className="required-tag">必填</span> : null}
+        {notesEnabled ? (
+          <button
+            type="button"
+            className={`field-note-toggle${open ? ' is-open' : ''}${hasNote ? ' has-note' : ''}`}
+            aria-expanded={open}
+            aria-controls={noteId}
+            aria-label={hasNote ? `补充说明（已写 ${note.length} 字）` : '给这题加一句补充'}
+            title={hasNote ? '展开/收起补充说明' : '补充说明（可选）'}
+            data-testid={`note-toggle-${field.key}`}
+            disabled={disabled}
+            onClick={() => setOpen((previous) => !previous)}
+          >
+            {hasNote ? '＋' : '+'}
+          </button>
+        ) : null}
       </div>
       {field.note ? <p className="field-note">{field.note}</p> : null}
+
+      {notesEnabled && open ? (
+        <div className="field-note-box">
+          <label className="field-note-label" htmlFor={noteId}>
+            补充说明（可选，不进统计）
+          </label>
+          <textarea
+            id={noteId}
+            ref={areaRef}
+            className="text-input field-note-input"
+            rows={1}
+            maxLength={FIELD_NOTE_MAX_LENGTH}
+            value={note}
+            disabled={disabled}
+            placeholder="例：最后一分钟没电了，只跑了半场"
+            data-testid={`note-input-${field.key}`}
+            onChange={(event) => onNoteChange?.(field.key, event.target.value)}
+            onBlur={(event) => onNoteChange?.(field.key, event.target.value)}
+          />
+          <p className="field-hint">
+            {note.trim() ? `已写 ${note.length} 字，提交时随这条记录一起保存。` : '写不写都行；空着不会提交这一项。'}
+          </p>
+        </div>
+      ) : null}
 
       {field.type === 'single_choice' ? (
         <SingleChoiceField
           field={field}
           value={value}
           disabled={disabled}
+          otherLabel={otherGroupLabel}
           onChange={(next) => onValueChange(field.key, next)}
         />
       ) : null}

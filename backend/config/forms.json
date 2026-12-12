@@ -15,7 +15,7 @@
     "附加子题机制 extras（D-118）：父题带 \"extras\": [\"子题key\"]，前端在该题下方折叠出「更多（可选）」；被引用的子题不再进入顶层更多区，但仍是普通字段（入库、回填、草稿、统计走同一套）。",
     "数值边界（v0.2）：得分 0–500；球数/次数 0–30；HIVE TIP 自动/手动各 0–20（和 >20 只置 flagged=tips_sum_over_20，不拒绝，D-129）；命中率 0–100；评分（耐撞/防守/速度/干扰）1–5；循环数 0–20。越界由服务端存下并置 flagged=1（D-063）。",
     "几何上限（v0.3）：tap_dots.max_points=10；自动路径 auto_paths = 1 条 × 20 点（D-155，每张表只填一条），手动路径 teleop_paths = 5 条 × 5 点（D-138）；path_list.max_paths 容量仍留 5（存储与读取侧上限：历史多条记录照读，不写迁移）。坐标一律 0–1 归一化（D-088）；表单里只画点、不连线（D-156），点按顺序编号。",
-    "顺序按比赛时间轴排：part1 自动阶段（赛时）→ part2 手动/做球（赛后）→ 更多（可选）→ summary 固定在最末尾（D-140）。",
+    "顺序按比赛时间轴排：自动阶段 6 题 → 手动/做球 18 题 → 更多（可选）→ summary 固定在最末尾（D-140）。D-161：不再分区（原 part1「赛中填」/ part2「赛后补」取消），全部题目一次展示，字段仍按这个顺序排。",
     "D-124/docs/14 §5.3：part1 删掉 auto_path_id 文字四选一（自动路线只留 auto_paths 点图）；历史 payload 里的 auto_path_id 按 docs/03 §10.11 只读映射成简报里的路线标签，不重新提问、不回写。",
     "D-124/docs/03 §10.8：表单 label 用首页入口名——on_field=赛中观察、off_field=赛前观察（不再叫「场上观察/场下沟通」）。",
     "已按 BIOBUZZ 官方手册（docs/_biobuzz_manual.txt）校对：得分物为 POLLEN 小球（7.1cm 黄）/ NECTAR 大球（9.1cm 红），2 个 HIVE 各 2 个 CELL（一场最多 4 次 TIP），4 个 FLOWER，没有攀爬与 endgame；结束阶段只有 PARK。",
@@ -27,26 +27,13 @@
       "form_type": "on_field",
       "label": "赛中观察",
       "title": "赛中观察 · 看台上记单队一场",
-      "description": "一场 2.5 分钟。赛时先填 part1（自动阶段 6 题），赛后补 part2（手动/做球 18 题）；只答你确实看到的，没留意就跳过——空着表示「未观察」，不会被当成 0。",
+      "description": "一场 2.5 分钟：全部题目一次展示（自动阶段 → 手动/做球 → 更多可选）。能看清多少填多少，拿不准就留空——空着表示「未观察」，不会被当成 0。",
       "more_group_label": "更多（可选）",
       "other_group_label": "其他",
-      "sections": [
-        {
-          "key": "part1",
-          "title": "自动阶段 + 关键计数（赛中填，6 题）",
-          "hint": "比赛进行中就能填完；看不清的题直接跳过。"
-        },
-        {
-          "key": "part2",
-          "title": "手动阶段 / 做球（赛后补，18 题）",
-          "hint": "比赛结束后按记忆补；拿不准就留空，别填 0。"
-        }
-      ],
       "fields": [
         {
           "key": "auto_paths",
           "core": true,
-          "section": "part1",
           "type": "path_list",
           "label": "自动阶段路线（1 条，最多 20 个点）",
           "required": false,
@@ -58,7 +45,6 @@
         {
           "key": "auto_park",
           "core": true,
-          "section": "part1",
           "type": "boolean",
           "label": "自动阶段有没有停进 PARK",
           "required": false
@@ -66,7 +52,6 @@
         {
           "key": "auto_shot_attempts",
           "core": true,
-          "section": "part1",
           "type": "number",
           "label": "自动阶段往 HIVE 发射尝试次数",
           "required": false,
@@ -77,7 +62,6 @@
         {
           "key": "auto_balls",
           "core": false,
-          "section": "part1",
           "type": "number",
           "label": "自动阶段命中数（投进 HIVE 的球数，可选）",
           "required": false,
@@ -89,7 +73,6 @@
         {
           "key": "auto_tips",
           "core": true,
-          "section": "part1",
           "type": "number",
           "label": "自动阶段撞翻蜂巢次数（HIVE TIP）",
           "required": false,
@@ -100,7 +83,6 @@
         {
           "key": "teleop_tips",
           "core": true,
-          "section": "part1",
           "type": "number",
           "label": "手动阶段撞翻蜂巢次数（HIVE TIP）",
           "required": false,
@@ -112,7 +94,6 @@
         {
           "key": "teleop_park",
           "core": true,
-          "section": "part1",
           "type": "boolean",
           "label": "赛末有没有停进 LOADING ZONE（PARK）",
           "required": false,
@@ -121,7 +102,6 @@
         {
           "key": "can_shoot_large",
           "core": true,
-          "section": "part2",
           "type": "boolean",
           "label": "本场有没有真投进过大球（花蜜）",
           "required": false
@@ -129,7 +109,6 @@
         {
           "key": "ball_types",
           "core": true,
-          "section": "part2",
           "type": "single_choice",
           "label": "做球的种类",
           "required": false,
@@ -155,7 +134,6 @@
         {
           "key": "pollen_zone_dots",
           "core": true,
-          "section": "part2",
           "type": "tap_dots",
           "label": "小球热区打点（最多 10 个点）",
           "required": false,
@@ -170,7 +148,6 @@
         {
           "key": "nectar_zone_dots",
           "core": true,
-          "section": "part2",
           "type": "tap_dots",
           "label": "大球热区打点（最多 10 个点）",
           "required": false,
@@ -185,7 +162,6 @@
         {
           "key": "pollen_accuracy",
           "core": true,
-          "section": "part2",
           "type": "number",
           "label": "小球命中率（%，0–100）",
           "required": false,
@@ -203,7 +179,6 @@
         {
           "key": "nectar_accuracy",
           "core": true,
-          "section": "part2",
           "type": "number",
           "label": "大球命中率（%，0–100）",
           "required": false,
@@ -221,7 +196,6 @@
         {
           "key": "total_accuracy",
           "core": true,
-          "section": "part2",
           "type": "number",
           "label": "总命中率（%，0–100）",
           "required": false,
@@ -233,7 +207,6 @@
         {
           "key": "score_focus",
           "core": true,
-          "section": "part2",
           "type": "single_choice",
           "label": "最后一分钟得分侧重",
           "required": false,
@@ -259,7 +232,6 @@
         {
           "key": "collision_effect",
           "core": true,
-          "section": "part2",
           "type": "multi_choice",
           "label": "耐撞性（被撞后出现哪些问题，可多选）",
           "required": false,
@@ -294,7 +266,6 @@
         {
           "key": "interference_score",
           "core": true,
-          "section": "part2",
           "type": "number",
           "label": "被干扰后命中率下降程度（1 基本打不进 – 5 完全不受影响）",
           "required": false,
@@ -305,7 +276,6 @@
         {
           "key": "defense_points",
           "core": true,
-          "section": "part2",
           "type": "tap_dots",
           "label": "防守位置打点（最多 10 个点）",
           "required": false,
@@ -314,7 +284,6 @@
         {
           "key": "teleop_score",
           "core": true,
-          "section": "part2",
           "type": "number",
           "label": "手动阶段估计得几分",
           "required": false,
@@ -325,7 +294,6 @@
         {
           "key": "defense_rating",
           "core": true,
-          "section": "part2",
           "type": "number",
           "label": "对手防守强度（1 不防 – 5 很硬）",
           "required": false,
@@ -336,7 +304,6 @@
         {
           "key": "speed_rating",
           "core": true,
-          "section": "part2",
           "type": "number",
           "label": "速度印象（1 很慢 – 5 很快）",
           "required": false,
@@ -347,7 +314,6 @@
         {
           "key": "ball_jam",
           "core": true,
-          "section": "part2",
           "type": "boolean",
           "label": "有没有明显卡球 / 卡机构",
           "required": false
@@ -355,7 +321,6 @@
         {
           "key": "fault_observed",
           "core": true,
-          "section": "part2",
           "type": "boolean",
           "label": "有没有明显故障 / 停机 / 重启",
           "required": false
@@ -363,7 +328,6 @@
         {
           "key": "flower_owned",
           "core": true,
-          "section": "part2",
           "type": "boolean",
           "label": "有没有主动占住花（至少 1 朵）",
           "required": false,
@@ -372,7 +336,6 @@
         {
           "key": "can_push_garden",
           "core": true,
-          "section": "part2",
           "type": "boolean",
           "label": "会不会往花园推球",
           "required": false,
@@ -381,7 +344,6 @@
         {
           "key": "teleop_route",
           "core": false,
-          "section": "part2",
           "type": "single_choice",
           "label": "手动阶段主循环路线（可选）",
           "required": false,
@@ -411,7 +373,6 @@
         {
           "key": "teleop_paths",
           "core": false,
-          "section": "part2",
           "type": "path_list",
           "label": "手动阶段路径图（可选，一图一条路径）",
           "required": false,
@@ -423,7 +384,6 @@
         {
           "key": "teleop_cycles",
           "core": false,
-          "section": "part2",
           "type": "number",
           "label": "手动阶段循环数（可选，0–20）",
           "required": false,
@@ -435,7 +395,6 @@
         {
           "key": "last_minute_flowers",
           "core": false,
-          "section": "part2",
           "type": "number",
           "label": "最后一分钟占住几朵花（可选，0–4）",
           "required": false,
@@ -446,7 +405,6 @@
         {
           "key": "near_accuracy",
           "core": false,
-          "section": "part2",
           "type": "number",
           "label": "近端命中率（可选，0–100）",
           "required": false,
@@ -458,7 +416,6 @@
         {
           "key": "far_accuracy",
           "core": false,
-          "section": "part2",
           "type": "number",
           "label": "远端命中率（可选，0–100）",
           "required": false,
@@ -470,7 +427,6 @@
         {
           "key": "drivetrain",
           "core": false,
-          "section": "part2",
           "type": "single_choice",
           "label": "底盘类型（可选，场下没拍到才填）",
           "required": false,
@@ -505,7 +461,6 @@
         {
           "key": "summary",
           "core": false,
-          "section": "part2",
           "type": "text",
           "label": "自由备注（结构、习惯、怪招等等）",
           "required": false,

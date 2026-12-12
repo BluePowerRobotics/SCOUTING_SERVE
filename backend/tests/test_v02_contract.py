@@ -107,18 +107,17 @@ def test_forms_config_is_v020_without_direct(client):
     assert forms["off_field"]["label"] == "赛前观察"
 
     on = forms["on_field"]
-    assert [section["key"] for section in on["sections"]] == ["part1", "part2"]
-    assert on["sections"][0]["title"]
+    # D-161：撤掉 part1「赛中填」/ part2「赛后补」分区，全部题目一次展示（配置不再写 sections）
+    assert "sections" not in on
     assert on["more_group_label"]
 
     fields = _fields(on)
     # docs/14 §5.3：自动路线只留点图，文字四选一删掉（历史 payload 只读映射成简报标签）
     assert "auto_path_id" not in fields
 
-    part1 = [key for key in (f["key"] for f in on["fields"]) if fields[key].get("section") == "part1"]
-    assert [key for key in part1 if fields[key].get("core")] == PART1_CORE
-    part2 = [key for key in (f["key"] for f in on["fields"]) if fields[key].get("section") == "part2"]
-    assert [key for key in part2 if fields[key].get("core")] == PART2_CORE
+    # 题目顺序仍按时间轴：自动阶段 6 题 → 手动/做球 18 题（原 part1/part2 合并成一条断言）
+    assert [f["key"] for f in on["fields"] if f.get("core")] == PART1_CORE + PART2_CORE
+    assert not any("section" in f for f in on["fields"]), "D-161：字段不再挂 section"
 
     # 新字段 + 恢复的手动路线
     for key in ("ball_types", "interference_score", "defense_points", "teleop_cycles", "teleop_route", "teleop_paths"):

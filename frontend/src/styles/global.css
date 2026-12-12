@@ -158,6 +158,61 @@ img {
   gap: 6px;
 }
 
+/* D-162：战术简报顶栏第二行 = 队伍导航（横向滑动，不换行；点一下滚到那张卡片） */
+.topbar.has-subnav {
+  flex-wrap: wrap;
+}
+
+.topbar-subnav {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px 0 0;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.topbar-subnav::-webkit-scrollbar {
+  display: none;
+}
+
+.teamnav-chip {
+  flex: 0 0 auto;
+  min-height: 32px;
+  min-width: 44px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 16px;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.teamnav-chip:active {
+  background: rgba(255, 255, 255, 0.26);
+}
+
+.teamnav-chip.is-top {
+  border-style: dashed;
+}
+
+.teamnav-chip.is-ally {
+  border-color: rgba(134, 239, 172, 0.65);
+}
+
+.teamnav-chip.is-active {
+  background: #fff;
+  border-color: #fff;
+  color: var(--blue-900);
+  font-weight: 700;
+}
+
 .icon-btn {
   width: var(--tap);
   height: var(--tap);

@@ -9,15 +9,25 @@ interface PageShellProps {
   backTo?: string;
   /** 右上角附加内容 */
   actions?: ReactNode;
+  /** 顶栏第二行（D-162：战术简报的队伍导航）。有值时顶栏变成两行并保持吸顶 */
+  subnav?: ReactNode;
   /** 宽表页（报告/后台/队伍列表）：≥1024px 时容器放宽到 1240px；手机端无任何影响 */
   wide?: boolean;
 }
 
-export function PageShell({ title, subtitle, children, backTo = '/', actions, wide }: PageShellProps) {
+export function PageShell({
+  title,
+  subtitle,
+  children,
+  backTo = '/',
+  actions,
+  subnav,
+  wide,
+}: PageShellProps) {
   const navigate = useNavigate();
   return (
     <div className="page-shell">
-      <header className="topbar">
+      <header className={subnav ? 'topbar has-subnav' : 'topbar'}>
         <button
           type="button"
           className="icon-btn"
@@ -40,6 +50,7 @@ export function PageShell({ title, subtitle, children, backTo = '/', actions, wi
             </Link>
           )}
         </div>
+        {subnav ? subnav : null}
       </header>
       <main className={wide ? 'page-main is-wide' : 'page-main'}>{children}</main>
     </div>

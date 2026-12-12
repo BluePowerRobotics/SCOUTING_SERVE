@@ -298,9 +298,9 @@ export function FormPage({ formType }: FormPageProps) {
   const filesForUpload = useRef<File[]>([]);
 
   // F-08：折叠状态只活在当前填写页，不写 localStorage；换表单/再填一队都回到收起。
-  // 键 = 分区 key（没有分区时是 'default'），所以 part1 / part2 各自独立。
+  // 键 = 分区 key（没有分区时是 'default'）；D-161 后 on_field 不再分区，键恒为 'default'。
   const [moreOpen, setMoreOpen] = useState<Record<string, boolean>>({});
-  // D-125：分区折叠状态；缺省「第一区展开、其余收起」= part1 展开 / part2 收起。
+  // D-125 → D-161：分区折叠状态；缺省「第一区展开、其余收起」（on_field 只有一区，恒展开）。
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
   // D-139：每题「+」补充文字，单独一列，**不进 payload**
   const [fieldNotes, setFieldNotes] = useState<FieldNotes>({});
@@ -1187,7 +1187,7 @@ export function FormPage({ formType }: FormPageProps) {
     );
   };
 
-  /* D-125：分区折叠。缺省「第一区展开、其余收起」，用户手动切换后记住本次选择。 */
+  /* D-125（D-161 后 on_field 单区）：分区折叠。缺省「第一区展开、其余收起」。 */
   const sectionOpen = (key: string, index: number) => openSections[key] ?? index === 0;
 
   const toggleSection = (key: string, index: number) => {
@@ -1452,7 +1452,7 @@ export function FormPage({ formType }: FormPageProps) {
           </>
         ) : null}
 
-        {/* docs/14 §5.1 + D-125：按分区渲染，每区「常显题」平铺、core:false 收进本区折叠组 */}
+        {/* docs/14 §5.1 + D-125（D-161 后 on_field 只有单区）：每区「常显题」平铺、core:false 收进本区折叠组 */}
         {sectionGroups.map((group) => {
           if (group.all.length === 0) return null;
           const open = sectionOpen(group.section.key, group.index);

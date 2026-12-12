@@ -248,6 +248,92 @@ export function TacticPage() {
     [relationMap],
   );
 
+  /* ------------------------------------------------------------------ */
+  /* D-162：顶栏队伍导航（点一下滚到那张卡片，或回到顶部）                */
+  /* ------------------------------------------------------------------ */
+
+  /** 导航里的每支队伍：顺序 = 页面里卡片的出现顺序（对手在前、同盟在后），同队号只出现一次。 */
+  const navTeams = useMemo(() => {
+    const seen = new Set<string>();
+    const list: Array<{ teamKey: string; label: string; isAlly: boolean }> = [];
+    const push = (item: TacticOpponent, isAlly: boolean) => {
+      if (!item.team_key || seen.has(item.team_key)) return;
+      seen.add(item.team_key);
+      list.push({
+        teamKey: item.team_key,
+        label: item.team_name?.trim() || item.team_key,
+        isAlly,
+      });
+    };
+    opponents.forEach((item) => push(item, false));
+    allies.forEach((item) => push(item, true));
+    return list;
+  }, [opponents, allies]);
+
+  const [activeTeam, setActiveTeam] = useState('');
+
+  const scrollToTeam = useCallback((teamKey: string) => {
+    if (teamKey === 'top') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    const target = document.getElementById(`tactic-team-${teamKey}`);
+    if (!target) return;
+    const header = document.querySelector<HTMLElement>('.page-shell .topbar');
+    const offset = (header?.offsetHeight ?? 0) + 8;
+    window.scrollTo({
+      top: Math.max(target.getBoundingClientRect().top + window.scrollY - offset, 0),
+      behavior: 'smooth',
+    });
+  }, []);
+
+  /** 吸顶导航当前高亮：卡片上沿滚过顶栏就把它标成当前队伍。 */
+  useEffect(() => {
+    if (!navTeams.length) return;
+    const spy = () => {
+      const header = document.querySelector<HTMLElement>('.page-shell .topbar');
+      const line = (header?.offsetHeight ?? 0) + 64;
+      let current = '';
+      for (const team of navTeams) {
+        const card = document.getElementById(`tactic-team-${team.teamKey}`);
+        if (card && card.getBoundingClientRect().top - line <= 0) current = team.teamKey;
+      }
+      setActiveTeam(current);
+    };
+    spy();
+    window.addEventListener('scroll', spy, { passive: true });
+    window.addEventListener('resize', spy);
+    return () => {
+      window.removeEventListener('scroll', spy);
+      window.removeEventListener('resize', spy);
+    };
+  }, [navTeams]);
+
+  const teamNav = navTeams.length ? (
+    <nav className="topbar-subnav" aria-label="队伍导航">
+      <button
+        type="button"
+        className={`teamnav-chip is-top${activeTeam ? '' : ' is-active'}`}
+        onClick={() => scrollToTeam('top')}
+        data-testid="tactic-nav-top"
+      >
+        ↑ 回到顶部
+      </button>
+      {navTeams.map((team) => (
+        <button
+          key={team.teamKey}
+          type="button"
+          className={`teamnav-chip${team.isAlly ? ' is-ally' : ''}${activeTeam === team.teamKey ? ' is-active' : ''}`}
+          onClick={() => scrollToTeam(team.teamKey)}
+          aria-current={activeTeam === team.teamKey ? 'true' : undefined}
+          data-testid={`tactic-nav-${team.teamKey}`}
+        >
+          {team.label}
+        </button>
+      ))}
+    </nav>
+  ) : undefined;
+
   const actions = (
     <div className="tactic-topbar-actions">
       <button
@@ -270,6 +356,7 @@ export function TacticPage() {
       title="战术简报"
       subtitle={`${pinnedMatch ? `指定场次「${pinnedMatch}」` : '下一场对手情报'} · 比赛日实时${updatedAt ? ` · 更新于 ${formatUpdatedAt(updatedAt)}` : ''}`}
       actions={actions}
+      subnav={teamNav}
     >
       {stale ? (
         <div className="banner banner-warn" role="status">
@@ -693,7 +780,11 @@ function OpponentCard({
   const matchesSeen = Number.isFinite(opponent.matches_seen) ? opponent.matches_seen : capabilities.record_count;
 
   return (
-    <article className="card tactic-card" data-testid={`tactic-opponent-${opponent.team_key}`}>
+    <article
+      className="card tactic-card"
+      id={`tactic-team-${opponent.team_key}`}
+      data-testid={`tactic-opponent-${opponent.team_key}`}
+    >
       <header className="tactic-card-head">
         <div>
           <h3>{teamName || opponent.team_key}</h3>

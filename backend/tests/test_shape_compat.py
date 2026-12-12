@@ -5,7 +5,8 @@ t3 端到端跑出的真实断链：前端按契约发 ``[{"points": [...]}]`` /
 报告页抽取」全部钉住，避免再出现 54 passed 却漏掉真断点的情况。
 
 v0.2 起 ``direct`` 测试表单已删除（D-124），几何用例改用真实题目：
-``on_field.auto_paths``（path_list，≤5 条 × ≤5 点）与
+``on_field.auto_paths``（path_list，D-155 起 **1 条 × 20 点**）、
+``on_field.teleop_paths``（path_list，5 条 × 5 点，多路径形状用它测）与
 ``on_field.pollen_zone_dots``（tap_dots，≤10 点）。
 
 入库形状（与 docs/04 §4 契约示例一致）：
@@ -62,17 +63,28 @@ def test_path_list_legacy_shape_normalized_to_contract(api, client, legacy):
 
 
 def test_path_list_multiple_contract_objects(api, client):
-    """多条路径（每条一个对象）照收；allow_multiple_paths=true。"""
+    """多条路径（每条一个对象）照收；allow_multiple_paths=true 的手动路径仍支持（D-138）。"""
     api.seed_two_teams()
-    created = api.on_field("20001", "Q-1", {"auto_paths": MULTI_PATHS}, submitter="多路径").json()
-    assert _read_payload(client, created["id"])["auto_paths"] == MULTI_PATHS
+    created = api.on_field("20001", "Q-1", {"teleop_paths": MULTI_PATHS}, submitter="多路径").json()
+    assert _read_payload(client, created["id"])["teleop_paths"] == MULTI_PATHS
+
+
+def test_auto_paths_rejects_multiple_paths(api, client):
+    """D-155：自动路径每张表只填 1 条（allow_multiple_paths=false），2 条 → 400。
+
+    读取侧不受影响：历史多条记录照旧能回读（见 docs/04 §13 / D-155）。
+    """
+    api.seed_two_teams()
+    resp = api.on_field("20001", "Q-1", {"auto_paths": MULTI_PATHS}, check=False)
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["error"]["code"] == "VALIDATION_ERROR"
 
 
 def test_path_list_legacy_nested_two_point_paths_not_misread(api, client):
     """两条各含 2 个点的路径：不能被误判成「一条含 2 个点的路径」。"""
     api.seed_two_teams()
-    created = api.on_field("20001", "Q-1", {"auto_paths": MULTI_PATHS_LEGACY}, submitter="歧义形状").json()
-    assert _read_payload(client, created["id"])["auto_paths"] == MULTI_PATHS
+    created = api.on_field("20001", "Q-1", {"teleop_paths": MULTI_PATHS_LEGACY}, submitter="歧义形状").json()
+    assert _read_payload(client, created["id"])["teleop_paths"] == MULTI_PATHS
 
 
 @pytest.mark.parametrize(

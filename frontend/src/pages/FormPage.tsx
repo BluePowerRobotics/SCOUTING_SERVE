@@ -752,14 +752,17 @@ export function FormPage({ formType }: FormPageProps) {
       }
       if (field.type === 'path_list') {
         const paths = normalizePathValue(values[field.key]);
-        // v0.2 上限：每条路径 ≤5 点、最多 5 条（契约 §10.1）
-        const maxPoints = field.max_points_per_path ?? 5;
+        // 几何上限（D-155 / D-138）：自动路径 1 条 × 20 点、手动路径 5 条 × 5 点，值来自配置
+        const maxPoints = field.max_points_per_path ?? 20;
         if (paths.some((path) => path.points.length > maxPoints)) {
           return `「${field.label}」每条路径最多 ${maxPoints} 个点。`;
         }
         const maxPaths = field.allow_multiple_paths === false ? 1 : (field.max_paths ?? 5);
-        if (paths.filter((path) => path.points.length > 0).length > maxPaths) {
-          return `「${field.label}」最多 ${maxPaths} 条路径。`;
+        const drawn = paths.filter((path) => path.points.length > 0).length;
+        if (drawn > maxPaths) {
+          return maxPaths === 1
+            ? `「${field.label}」本表只填 1 条路线，当前有 ${drawn} 条：请点「清空本路径」后重新画。`
+            : `「${field.label}」最多 ${maxPaths} 条路径。`;
         }
       }
       if (field.type === 'tap_dots') {
@@ -1455,7 +1458,8 @@ export function FormPage({ formType }: FormPageProps) {
           const open = sectionOpen(group.section.key, group.index);
           const collapsible = sections.length > 1;
           const moreKey = `more:${group.section.key}`;
-          const moreOpenHere = moreOpen[moreKey] ?? false;
+          // D-157：默认展开——题目直接看得见，不用先点一下「更多（可选）」
+          const moreOpenHere = moreOpen[moreKey] ?? true;
           return (
             <section
               className="form-section"
@@ -1490,7 +1494,10 @@ export function FormPage({ formType }: FormPageProps) {
                 {group.core.map(renderFieldCard)}
 
                 {group.more.length > 0 ? (
-                  <>
+                  <div
+                    className={`more-box${moreOpenHere ? ' is-open' : ''}`}
+                    data-testid="more-box"
+                  >
                     <button
                       type="button"
                       className={`more-toggle${moreOpenHere ? ' is-open' : ''}`}
@@ -1508,6 +1515,7 @@ export function FormPage({ formType }: FormPageProps) {
                         ▾
                       </span>
                     </button>
+                    {/* D-157：题目渲染在蓝框容器内，不再挂在框外 */}
                     <div
                       id={`more-fields-${group.section.key}`}
                       className="more-fields"
@@ -1516,7 +1524,7 @@ export function FormPage({ formType }: FormPageProps) {
                     >
                       {moreOpenHere ? group.more.map(renderFieldCard) : null}
                     </div>
-                  </>
+                  </div>
                 ) : null}
               </div>
             </section>
@@ -1549,11 +1557,6 @@ export function FormPage({ formType }: FormPageProps) {
           >
             {submitting ? '正在提交…' : cooldown > 0 ? `请稍候 ${cooldown}s` : `提交${formDef.label}`}
           </button>
-          <p className="submit-hint">
-            {cooldown > 0
-              ? `防止重复提交：${cooldown} 秒后才能再点。`
-              : '弱网下先保存文字、再传照片；提交完会给你记录号。'}
-          </p>
         </div>
       </form>
     </PageShell>

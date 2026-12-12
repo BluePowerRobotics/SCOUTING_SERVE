@@ -715,9 +715,6 @@ export function ReportPage() {
       ) : null}
 
       <div className="report-foot">
-        <Link className="btn btn-secondary" to="/teams">
-          去队伍列表
-        </Link>
         <p className="field-hint">
           「导出原始 CSV」= 每条记录的全部字段（契约 §7）；「导出当前表」= 当前筛选 + 排序后的{' '}
           {columns.length} 列，缺失留空。报告页无鉴权，请勿外传链接。

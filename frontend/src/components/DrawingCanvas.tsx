@@ -6,6 +6,22 @@ const FIELD_IMAGE_URL = `${import.meta.env.BASE_URL}field.png`;
 const LINE_COLORS = ['#0b57d0', '#c026d3', '#059669', '#d97706', '#7c3aed'];
 const HIT_RADIUS_PX = 26;
 
+/**
+ * D-159：画布大小三档。手机上满宽正方形会把整屏占住，页面上下滑不动；
+ * 默认「小」（70%）让右侧留出滑动区，需要精细打点时再调大。
+ */
+const SCALE_STEPS = [
+  { key: 'sm', label: '小', ratio: 0.7 },
+  { key: 'md', label: '中', ratio: 0.85 },
+  { key: 'lg', label: '大', ratio: 1 },
+] as const;
+type ScaleKey = (typeof SCALE_STEPS)[number]['key'];
+
+function initialScale(): ScaleKey {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return 'lg';
+  return window.matchMedia('(max-width: 768px)').matches ? 'sm' : 'lg';
+}
+
 interface DrawingCanvasProps {
   /** 每条线 = 一条路径；tap_dots 传 [points] */
   lines: NormPoint[][];
@@ -32,6 +48,7 @@ export function DrawingCanvas({
   const imageRef = useRef<HTMLImageElement | null>(null);
   const dragRef = useRef<{ lineIndex: number; pointIndex: number } | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
+  const [scale, setScale] = useState<ScaleKey>(initialScale);
   const [bgState, setBgState] = useState<'loading' | 'ok' | 'failed'>('loading');
   const [notice, setNotice] = useState('');
   const noticeTimer = useRef<number | undefined>(undefined);
@@ -105,35 +122,25 @@ export function DrawingCanvas({
       const scaleX = size.width;
       const scaleY = size.height;
 
-      if (points.length > 1) {
-        ctx.beginPath();
-        points.forEach((point, index) => {
-          const x = clamp01(point[0]) * scaleX;
-          const y = clamp01(point[1]) * scaleY;
-          if (index === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        });
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        // 白色描边打底，保证在任何底图上都看得见
-        ctx.strokeStyle = 'rgba(255,255,255,0.9)';
-        ctx.lineWidth = isActive ? 7 : 5;
-        ctx.stroke();
-        ctx.strokeStyle = color;
-        ctx.lineWidth = isActive ? 4 : 3;
-        ctx.stroke();
-      }
-
-      points.forEach((point) => {
+      // D-156：只画点、不连线。顺序靠编号表达（1、2、3…），20 个点也不会糊成一片线。
+      points.forEach((point, pointIndex) => {
         const x = clamp01(point[0]) * scaleX;
         const y = clamp01(point[1]) * scaleY;
+        const radius = isActive ? 9 : 7.5;
         ctx.beginPath();
-        ctx.arc(x, y, isActive ? 7 : 5.5, 0, Math.PI * 2);
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
         ctx.fillStyle = '#ffffff';
         ctx.fill();
         ctx.lineWidth = 2.5;
         ctx.strokeStyle = color;
         ctx.stroke();
+
+        const label = String(pointIndex + 1);
+        ctx.fillStyle = color;
+        ctx.font = `700 ${label.length > 1 ? 9 : 10}px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, x, y + 0.5);
       });
     });
   }, [size, lines, activeIndex, bgState]);
@@ -226,9 +233,30 @@ export function DrawingCanvas({
     }
   };
 
+  const zoomRatio = SCALE_STEPS.find((step) => step.key === scale)?.ratio ?? 1;
+
   return (
     <div className="draw-wrap">
-      <div className="draw-canvas-box" ref={wrapRef}>
+      <div className="draw-zoom" role="group" aria-label="画布大小">
+        <span className="draw-zoom-label">画布大小</span>
+        {SCALE_STEPS.map((step) => (
+          <button
+            key={step.key}
+            type="button"
+            className={`draw-zoom-btn${step.key === scale ? ' is-active' : ''}`}
+            aria-pressed={step.key === scale}
+            data-testid={`draw-zoom-${step.key}`}
+            onClick={() => setScale(step.key)}
+          >
+            {step.label}
+          </button>
+        ))}
+      </div>
+      <div
+        className="draw-canvas-box"
+        ref={wrapRef}
+        style={{ width: `${Math.round(zoomRatio * 100)}%` }}
+      >
         <canvas
           ref={canvasRef}
           className="draw-canvas"
@@ -247,7 +275,7 @@ export function DrawingCanvas({
         ) : null}
         {notice ? <span className="draw-notice">{notice}</span> : null}
       </div>
-      <p className="draw-tip">点一下加一个点，按住点可以拖动。坐标按场地比例保存，换手机也不会偏。</p>
+      <p className="draw-tip">点一下加一个点，编号就是顺序；按住点可以拖动微调。坐标按场地比例保存，换手机也不会偏。</p>
     </div>
   );
 }

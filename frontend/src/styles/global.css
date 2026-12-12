@@ -927,6 +927,19 @@ select.text-input {
   white-space: nowrap;
 }
 
+/* D-157：蓝色虚线框从「一个按钮」改成**容器**——题目渲染在框内、默认展开 */
+
+.more-box {
+  border: 1px dashed #9dbdf0;
+  border-radius: var(--radius);
+  background: var(--blue-050);
+  overflow: hidden;
+}
+
+.more-box.is-open .more-toggle {
+  border-bottom: 1px dashed #9dbdf0;
+}
+
 .more-toggle {
   display: flex;
   align-items: center;
@@ -934,8 +947,7 @@ select.text-input {
   width: 100%;
   min-height: 52px;
   padding: 12px 14px;
-  border: 1px dashed #9dbdf0;
-  border-radius: var(--radius);
+  border: 0;
   background: var(--blue-050);
   color: var(--blue-900);
   font-size: 16px;
@@ -977,6 +989,8 @@ select.text-input {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  padding: 0 12px 12px;
+  background: var(--blue-050);
 }
 
 .more-fields[hidden] {
@@ -1611,6 +1625,18 @@ select.text-input {
   gap: 8px;
 }
 
+/* D-155：单条路径（自动阶段路线）时顶部的「按顺序点」提示 */
+.path-hint-top {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--blue-050);
+  color: var(--blue-900);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
 .path-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -1661,6 +1687,39 @@ select.text-input {
 .path-add {
   border-style: dashed;
   color: var(--blue-800);
+}
+
+/* D-159：画布大小三档（手机默认「小」，右侧留出滑动区） */
+.draw-zoom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.draw-zoom-label {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.draw-zoom-btn {
+  min-width: 44px;
+  min-height: 34px;
+  padding: 4px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.draw-zoom-btn.is-active {
+  border-color: var(--blue-700);
+  background: var(--blue-050);
+  color: var(--blue-900);
+  box-shadow: inset 0 0 0 1px var(--blue-700);
 }
 
 .draw-wrap {
@@ -1752,6 +1811,14 @@ select.text-input {
   opacity: 0.5;
 }
 
+/* D-159：手机端画布左对齐、右侧留白 —— 竖屏上下滑有地方落手，误触画布的概率也小 */
+@media (max-width: 768px) {
+  .draw-canvas-box {
+    margin-left: 0;
+    margin-right: auto;
+  }
+}
+
 /* 固定提交条 */
 
 .form-actions {
@@ -1771,14 +1838,7 @@ select.text-input {
   margin: 0 auto;
 }
 
-.submit-hint {
-  max-width: 692px;
-  margin: 6px auto 0;
-  text-align: center;
-  color: var(--muted);
-  font-size: 16px;
-  line-height: 1.4;
-}
+/* D-160：提交按钮下方的注释段已删除（现场没人读，还挤固定条高度）。 */
 
 /* 提交成功 */
 
@@ -3140,10 +3200,6 @@ select.text-input {
      改成块级 flex 居中，并放宽到与表单正文同宽（960 - 左右 24px） */
   .form-actions .btn-submit {
     display: flex;
-    max-width: 912px;
-  }
-
-  .submit-hint {
     max-width: 912px;
   }
 }

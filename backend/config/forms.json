@@ -14,7 +14,7 @@
     "core 标记（E-08）：core:true 常显；core:false 收进该区的「更多（可选）」折叠组（组标题取 form.more_group_label）。赶时间的人只填 part1 也能交。",
     "附加子题机制 extras（D-118）：父题带 \"extras\": [\"子题key\"]，前端在该题下方折叠出「更多（可选）」；被引用的子题不再进入顶层更多区，但仍是普通字段（入库、回填、草稿、统计走同一套）。",
     "数值边界（v0.2）：得分 0–500；球数/次数 0–30；HIVE TIP 自动/手动各 0–20（和 >20 只置 flagged=tips_sum_over_20，不拒绝，D-129）；命中率 0–100；评分（耐撞/防守/速度/干扰）1–5；循环数 0–20。越界由服务端存下并置 flagged=1（D-063）。",
-    "几何上限（v0.2）：tap_dots.max_points=10；path_list.max_paths=5、max_points_per_path=5。坐标一律 0–1 归一化（D-088）。",
+    "几何上限（v0.3）：tap_dots.max_points=10；自动路径 auto_paths = 1 条 × 20 点（D-155，每张表只填一条），手动路径 teleop_paths = 5 条 × 5 点（D-138）；path_list.max_paths 容量仍留 5（存储与读取侧上限：历史多条记录照读，不写迁移）。坐标一律 0–1 归一化（D-088）；表单里只画点、不连线（D-156），点按顺序编号。",
     "顺序按比赛时间轴排：part1 自动阶段（赛时）→ part2 手动/做球（赛后）→ 更多（可选）→ summary 固定在最末尾（D-140）。",
     "D-124/docs/14 §5.3：part1 删掉 auto_path_id 文字四选一（自动路线只留 auto_paths 点图）；历史 payload 里的 auto_path_id 按 docs/03 §10.11 只读映射成简报里的路线标签，不重新提问、不回写。",
     "D-124/docs/03 §10.8：表单 label 用首页入口名——on_field=赛中观察、off_field=赛前观察（不再叫「场上观察/场下沟通」）。",
@@ -48,12 +48,12 @@
           "core": true,
           "section": "part1",
           "type": "path_list",
-          "label": "自动阶段路线（1–5 条，每条最多 5 个点）",
+          "label": "自动阶段路线（1 条，最多 20 个点）",
           "required": false,
-          "max_points_per_path": 5,
-          "allow_multiple_paths": true,
+          "max_points_per_path": 20,
+          "allow_multiple_paths": false,
           "max_paths": 5,
-          "note": "画一条折线就是一条路线；最多 5 条，每条最多 5 个点。看不清就跳过。"
+          "note": "按顺序点：出发点 → HIVE 前 → 花朵 → HIVE 后 → 起始区，一路上车会经过的点都点上（最多 20 个点，点得越细路线越清楚）。只填一条；看不清就跳过。"
         },
         {
           "key": "auto_park",

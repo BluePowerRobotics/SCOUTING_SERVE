@@ -20,7 +20,8 @@ interface FieldExtrasProps {
 
 /**
  * D-118：题目下方可展开的「更多（可选）」附加子题。
- * 折叠状态只活在当前填写页，和顶层「更多（视情况填写）」同一思路，不写 localStorage。
+ * D-157：**默认展开**（题目直接可见，不用先点一下），想收起仍可点。
+ * 折叠状态只活在当前填写页，和顶层「更多」同一思路，不写 localStorage。
  */
 export function FieldExtras({
   parentKey,
@@ -34,7 +35,7 @@ export function FieldExtras({
   onNoteChange,
   otherGroupLabel,
 }: FieldExtrasProps) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
 
   if (fields.length === 0) return null;
 

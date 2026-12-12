@@ -170,9 +170,14 @@ def test_forms_field_constraints_match_contract(client):
     for key in ("pollen_zone_dots", "nectar_zone_dots", "defense_points"):
         assert on[key]["type"] == "tap_dots", key
         assert on[key]["max_points"] == 10, key
-    for key in ("auto_paths", "teleop_paths"):
-        assert on[key]["type"] == "path_list", key
-        assert on[key]["max_paths"] == 5 and on[key]["max_points_per_path"] == 5, key
+    # D-155：自动路径每张表只填 1 条、每条最多 20 点；D-138：手动路径仍是 5 条 × 5 点。
+    # 两者的 max_paths 都留 5——那是存储/读取侧容量（历史多条记录照读），不写迁移。
+    assert on["auto_paths"]["type"] == "path_list"
+    assert on["auto_paths"]["max_paths"] == 5 and on["auto_paths"]["max_points_per_path"] == 20
+    assert on["auto_paths"]["allow_multiple_paths"] is False
+    assert on["teleop_paths"]["type"] == "path_list"
+    assert on["teleop_paths"]["max_paths"] == 5 and on["teleop_paths"]["max_points_per_path"] == 5
+    assert on["teleop_paths"]["allow_multiple_paths"] is True
     for key in ("auto_tips", "teleop_tips"):
         assert (on[key]["min"], on[key]["max"]) == (0, 20), key
     for key in ("defense_rating", "speed_rating", "interference_score"):

@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Any, Iterable
 
+from ..core.timeoffset import logical_utc_now
 from ..core.timeutil import to_local_iso, utc_now
 from .rows import parse_notes, parse_payload
 
@@ -30,10 +31,6 @@ def _parse_scheduled_at(value: Any) -> datetime | None:
         return datetime.fromisoformat(text)
     except ValueError:
         return None
-
-
-def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def match_end_times(conn: sqlite3.Connection) -> dict[int, datetime | None]:
@@ -93,7 +90,8 @@ def next_own_match(conn: sqlite3.Connection, mine: Iterable[str]) -> sqlite3.Row
         ORDER BY (scheduled_at IS NULL), scheduled_at, match_no, id
     """
     ends = match_end_times(conn)
-    now = _utc_now()
+    # P5 逻辑时间偏移：只有「现在到哪了」读偏移后的时间（docs/17 §6）
+    now = logical_utc_now()
     for row in conn.execute(sql, keys * 4).fetchall():
         end = ends.get(row["id"])
         if end is None or end > now:

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { getSchedule, getSettings } from '../api/client';
+import { getHealth, getSchedule, getSettings } from '../api/client';
 import type { AppSettings, ScheduleMatch, ScheduleResponse } from '../api/types';
 import { PageShell } from '../components/PageShell';
 import { EmptyBlock, ErrorBlock, LoadingBlock } from '../components/StateBlocks';
@@ -112,6 +112,7 @@ export function SchedulePage() {
   const [error, setError] = useState('');
   const [onlyMine, setOnlyMine] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+  const [serverNow, setServerNow] = useState<number | null>(null);
 
   const load = useCallback(() => {
     getSchedule(500)
@@ -124,6 +125,14 @@ export function SchedulePage() {
         setError(cause instanceof Error ? cause.message : '赛程加载失败');
       })
       .finally(() => setLoading(false));
+    // 阶段判定用「服务器认为的现在」：P5 偏移生效时赛程表要和下一场判断同口径，
+    // 不能拿浏览器本地时钟硬算。
+    getHealth()
+      .then((health) => {
+        const parsed = Date.parse(String(health.time ?? ''));
+        setServerNow(Number.isFinite(parsed) ? parsed : null);
+      })
+      .catch(() => setServerNow(null));
     getSettings()
       .then(setSettings)
       .catch(() => setSettings(null));
@@ -141,8 +150,8 @@ export function SchedulePage() {
   );
   const mine = useMemo(() => new Set(settings?.my_team_keys ?? []), [settings]);
   const phases = useMemo(
-    () => computePhases(items, updatedAt?.getTime() ?? Date.now()),
-    [items, updatedAt],
+    () => computePhases(items, serverNow ?? updatedAt?.getTime() ?? Date.now()),
+    [items, serverNow, updatedAt],
   );
   const visibleItems = onlyMine ? items.filter((item) => isOwnMatch(item, mine)) : items;
   const liveMatch = items.find((item) => phases.get(item.match_label)?.phase === 'live') ?? null;
@@ -150,6 +159,12 @@ export function SchedulePage() {
   const updatedText = updatedAt
     ? updatedAt.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
     : '';
+  // 逻辑时间与真实时间的差（分钟）：>0 表示 P5 偏移生效，赛程页照服务器口径显示
+  const offsetMinutes =
+    serverNow !== null && updatedAt
+      ? Math.round((serverNow - updatedAt.getTime()) / 60_000)
+      : 0;
+  const offsetText = offsetMinutes ? ` · 服务器时间偏移 ${offsetMinutes > 0 ? '+' : ''}${offsetMinutes} 分` : '';
   const mineText = mine.size > 0 ? Array.from(mine).join('、') : '';
 
   return (
@@ -210,6 +225,7 @@ export function SchedulePage() {
             </button>
             <span className="teams-count">
               {visibleItems.length} / {items.length} 场{updatedText ? ` · ${updatedText} 刷新` : ''}
+              {offsetText}
             </span>
           </div>
 

@@ -808,6 +808,22 @@ select.text-input {
   text-align: center;
 }
 
+/* P5 演练偏移红条：比断网提示再显眼一点，且带可点的清零入口 */
+.time-offset-banner {
+  padding: 10px 14px;
+  background: #a33a00;
+  color: #fff;
+  font-size: 16px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.time-offset-banner a {
+  margin: 0 4px;
+  color: #fff;
+  text-decoration: underline;
+}
+
 /* ---------------- 表单页 ---------------- */
 
 .form-intro {

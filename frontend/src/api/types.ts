@@ -404,6 +404,16 @@ export interface AppSettings {
   my_team_keys?: string[];
 }
 
+/** GET/PUT /api/admin/time-offset：演练用逻辑时间偏移（P5）。 */
+export interface TimeOffsetInfo {
+  offset_seconds: number;
+  /** 逻辑时间（含偏移），ISO 带时区 */
+  time: string;
+  /** 真实时间，ISO 带时区 */
+  real_time: string;
+  max_offset_seconds: number;
+}
+
 /* ------------------------------------------------------------------ */
 /* 报告（docs/03 §10.4 / §10.5 / §10.7）                                */
 /* ------------------------------------------------------------------ */

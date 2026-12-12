@@ -24,6 +24,7 @@ import type {
   TeamImportResult,
   TeamListResponse,
   TeamPatchResult,
+  TimeOffsetInfo,
 } from './types';
 import { authHeaders, clearAuth } from '../lib/auth';
 
@@ -594,5 +595,23 @@ export function reloadConfig(): Promise<ReloadConfigResult> {
   return request<ReloadConfigResult>('/admin/reload-config', {
     method: 'POST',
     timeoutMs: 30000,
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* 时间偏移（P5 · docs/17 §6）                                          */
+/* ------------------------------------------------------------------ */
+
+/** 当前逻辑时间偏移（重启归零，仅进程内存）。 */
+export function getTimeOffset(): Promise<TimeOffsetInfo> {
+  return request<TimeOffsetInfo>('/admin/time-offset', { timeoutMs: 8000 });
+}
+
+/** 设置偏移；offset_seconds=0 即清零。范围 ±7 天，服务端校验。 */
+export function setTimeOffset(offsetSeconds: number): Promise<TimeOffsetInfo & { ok: boolean }> {
+  return request<TimeOffsetInfo & { ok: boolean }>('/admin/time-offset', {
+    method: 'PUT',
+    body: { offset_seconds: offsetSeconds },
+    timeoutMs: 8000,
   });
 }

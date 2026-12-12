@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse
 
 from ..core.clock import clock_drift_seconds
 from ..core.logging_setup import log_event
-from ..core.timeutil import local_iso_now
+from ..core.timeoffset import get_offset_seconds, logical_iso_now, real_iso_now
 from ..db.connection import connection
 from ..db.schema import read_app_config
 from .deps import get_ctx
@@ -40,7 +40,7 @@ def health(request: Request) -> JSONResponse:
                 "status": "error",
                 "db": "error",
                 "message": "数据库不可用，请稍后重试；持续失败请联系技术负责人查看服务器日志",
-                "time": local_iso_now(),
+                "time": logical_iso_now(),
             },
         )
     payload = {
@@ -56,6 +56,10 @@ def health(request: Request) -> JSONResponse:
         "wal": bool(ctx.capability.get("wal")),
         "vacuum_into": bool(ctx.capability.get("vacuum_into")),
         "clock_drift_seconds": clock_drift_seconds(),
-        "time": local_iso_now(),
+        # 逻辑时间（含 P5 演练偏移）。time 是「系统认为的现在」，real_time 是真实时间；
+        # 两者不同即表示偏移生效，前端首页/赛程页据此显示红条。
+        "time": logical_iso_now(),
+        "real_time": real_iso_now(),
+        "time_offset_seconds": get_offset_seconds(),
     }
     return JSONResponse(content=payload)

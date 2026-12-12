@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { OfflineBanner } from './components/OfflineBanner';
+import { TimeOffsetBanner } from './components/TimeOffsetBanner';
 import { AUTH_EVENT, isLoggedIn } from './lib/auth';
 import { AdminPage } from './pages/AdminPage';
 import { FormPage, type FormType } from './pages/FormPage';
@@ -22,6 +23,7 @@ export function App() {
       <AuthGate>
         <MemberProvider>
           <OfflineBanner />
+          <TimeOffsetBanner />
           <ErrorBoundary>
             <Routes>
               <Route path="/" element={<HomePage />} />

@@ -3,10 +3,12 @@ import {
   ApiError,
   backupNow,
   getTeams,
+  getTimeOffset,
   importMatchesCsv,
   importTeamsCsv,
   patchTeam,
   reloadConfig,
+  setTimeOffset,
 } from '../api/client';
 import type {
   BackupResult,
@@ -15,6 +17,7 @@ import type {
   ReloadConfigResult,
   Team,
   TeamImportResult,
+  TimeOffsetInfo,
 } from '../api/types';
 import { PageShell } from '../components/PageShell';
 import { EmptyBlock, ErrorBlock, LoadingBlock } from '../components/StateBlocks';
@@ -26,6 +29,26 @@ type ImportKind = 'team' | 'match';
 
 const TEAM_CSV_HEADER = 'team_number,team_name';
 const MATCH_CSV_HEADER = 'match_label,match_no,scheduled_at,red_1,red_2,blue_1,blue_2';
+
+/** ISO 时间 → `datetime-local` 输入框的本地值（精确到分钟）。 */
+function toLocalInputValue(iso: string): string {
+  const parsed = Date.parse(iso);
+  if (!Number.isFinite(parsed)) return '';
+  const date = new Date(parsed);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
+    date.getHours(),
+  )}:${pad(date.getMinutes())}`;
+}
+
+function formatOffset(seconds: number): string {
+  if (!seconds) return '0 秒（未启用）';
+  const sign = seconds > 0 ? '+' : '-';
+  const abs = Math.abs(seconds);
+  const hours = Math.floor(abs / 3600);
+  const minutes = Math.floor((abs % 3600) / 60);
+  return `${sign}${hours} 小时 ${minutes} 分（${sign}${abs} 秒）`;
+}
 
 function numberText(value: unknown): string {
   return typeof value === 'number' && Number.isFinite(value) ? String(value) : '—';
@@ -183,6 +206,11 @@ export function AdminPage() {
   const [reloadError, setReloadError] = useState<string | null>(null);
   const [reloadErrors, setReloadErrors] = useState<string[]>([]);
 
+  const [offsetInfo, setOffsetInfo] = useState<TimeOffsetInfo | null>(null);
+  const [offsetInput, setOffsetInput] = useState('');
+  const [offsetSaving, setOffsetSaving] = useState(false);
+  const [offsetError, setOffsetError] = useState<string | null>(null);
+
   const busy = teamImporting || matchImporting || backupRunning || reloadRunning;
   const flagsDisabled = busy || flagSaving !== null;
 
@@ -203,6 +231,17 @@ export function AdminPage() {
   useEffect(() => {
     void refreshTeams();
   }, [refreshTeams]);
+
+  const applyOffsetInfo = useCallback((info: TimeOffsetInfo) => {
+    setOffsetInfo(info);
+    setOffsetInput(toLocalInputValue(info.time));
+  }, []);
+
+  useEffect(() => {
+    getTimeOffset()
+      .then(applyOffsetInfo)
+      .catch(() => setOffsetInfo(null));
+  }, [applyOffsetInfo]);
 
   const handleTeamImport = async () => {
     if (!teamFile || busy) return;
@@ -287,6 +326,43 @@ export function AdminPage() {
       }
     } finally {
       setReloadRunning(false);
+    }
+  };
+
+  const handleSetOffset = async () => {
+    if (offsetSaving) return;
+    setOffsetError(null);
+    const target = offsetInput ? Date.parse(offsetInput) : Number.NaN;
+    if (!Number.isFinite(target)) {
+      setOffsetError('请先选择要把「现在」设成的时间');
+      return;
+    }
+    // 浏览器与服务器是同一台电脑：偏移 = 目标时间 − 当前电脑时钟
+    const offsetSeconds = Math.round((target - Date.now()) / 1000);
+    if (Math.abs(offsetSeconds) > 7 * 24 * 3600) {
+      setOffsetError('偏移最多 ±7 天');
+      return;
+    }
+    setOffsetSaving(true);
+    try {
+      applyOffsetInfo(await setTimeOffset(offsetSeconds));
+    } catch (error) {
+      setOffsetError(toUserMessage(error));
+    } finally {
+      setOffsetSaving(false);
+    }
+  };
+
+  const handleClearOffset = async () => {
+    if (offsetSaving) return;
+    setOffsetError(null);
+    setOffsetSaving(true);
+    try {
+      applyOffsetInfo(await setTimeOffset(0));
+    } catch (error) {
+      setOffsetError(toUserMessage(error));
+    } finally {
+      setOffsetSaving(false);
     }
   };
 
@@ -593,8 +669,72 @@ export function AdminPage() {
         ) : null}
       </section>
 
+      {/* ---------------- 时间偏移 ---------------- */}
+      <section className="card admin-section">
+        <div className="admin-section-head">
+          <h2 className="admin-section-title">6. 时间偏移（演练用）</h2>
+          <p className="admin-section-desc">
+            让系统「以为现在是另一个时间」：只影响「下一场是哪场」等赛程判断，不修改入库时间。
+            <strong>重启服务自动归零</strong>，比赛日请保持 0。
+          </p>
+        </div>
+
+        {offsetInfo ? (
+          <div
+            className={offsetInfo.offset_seconds ? 'admin-danger-box' : 'admin-ok-box'}
+            role="status"
+            data-testid="time-offset-current"
+          >
+            <p>
+              当前偏移：<strong>{formatOffset(offsetInfo.offset_seconds)}</strong>
+            </p>
+            <p>
+              服务器逻辑时间：<code>{offsetInfo.time}</code>
+            </p>
+            <p>
+              真实时间：<code>{offsetInfo.real_time}</code>
+            </p>
+          </div>
+        ) : (
+          <p className="admin-muted">读取当前偏移失败（接口未返回），仍可直接设置。</p>
+        )}
+
+        <label className="admin-file-label" htmlFor="time-offset-input">
+          把「现在」设成（本地时间）
+        </label>
+        <input
+          id="time-offset-input"
+          className="admin-file-input"
+          type="datetime-local"
+          value={offsetInput}
+          disabled={offsetSaving}
+          data-testid="time-offset-input"
+          onChange={(event) => setOffsetInput(event.target.value)}
+        />
+        <p className="admin-muted">偏移 = 目标时间 − 电脑时钟；最多 ±7 天。</p>
+        <button
+          type="button"
+          className="btn btn-primary btn-block"
+          disabled={offsetSaving}
+          data-testid="time-offset-set"
+          onClick={() => void handleSetOffset()}
+        >
+          {offsetSaving ? '正在设置…' : '设置服务器时间'}
+        </button>
+        <button
+          type="button"
+          className="btn btn-secondary btn-block"
+          disabled={offsetSaving || !offsetInfo?.offset_seconds}
+          data-testid="time-offset-clear"
+          onClick={() => void handleClearOffset()}
+        >
+          清零（恢复真实时间）
+        </button>
+        {offsetError ? <ErrorBlock message={offsetError} /> : null}
+      </section>
+
       <p className="admin-muted admin-foot">
-        本页只调用既有管理端点，不新增后端功能。导入/备份进行中请等按钮恢复再操作。
+        导入/备份进行中请等按钮恢复再操作；时间偏移只在本次进程内，重启自动归零。
       </p>
     </PageShell>
   );

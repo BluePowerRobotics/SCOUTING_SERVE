@@ -38,6 +38,7 @@ LATEST_JSON = DATA / "test_brief_latest.json"
 LOG_JSONL = DATA / "test_brief_log.jsonl"
 AUDIT_MD = DATA / "test_brief_AUDIT.md"
 STATE_JSON = DATA / "test_brief_state.json"
+SENT_JSON = DATA / "test_brief_sent.json"   # 已发简报正文存档（从服务器 memo 回读，仅追加在场次维度）
 FALLBACK_CSV = DATA / "captain_schedule.csv"
 
 MY_TEAM = "19725"
@@ -678,6 +679,7 @@ def verify_sent_memos(
                 "ok": not diffs,
                 "memo_id": record.get("memo_id"),
                 "sent_at": record.get("at"),
+                "body": memo.get("body") or "",
                 "expected": expect,
                 "got": got,
                 "diff": diffs,
@@ -738,6 +740,10 @@ def write_audit(
         "`/api/teams`、`/api/report/team/{key}` 的 HTTP 500，以及 20:00 前服务器赛程为空"
         "（当时用 `data/captain_schedule.csv` 兜底）；20:00 赛程导入 + 20:01 后端重启后全部恢复。"
     )
+    lines.append(
+        "- 注意：赛程跑完后 `data/test_brief_latest.json` 只会是「没有下一场」的最后一轮快照"
+        "（脚本不再用空壳覆盖有内容的快照）；4 条已发简报的正文见 §1c 与 `data/test_brief_sent.json`。"
+    )
     lines.append("")
 
     sent = state.get("sent") or {}
@@ -791,6 +797,17 @@ def write_audit(
             )
             verdict = "✓ 一致" if check.get("ok") else f"✗ {check.get('note')}"
             lines.append(f"| {check.get('label')} | {got_text} | {expect_text} | {verdict} |")
+    lines.append("")
+
+    lines.append("## 1c. 已发简报正文（服务器 memo 原文，memo id 可对照）")
+    lines.append("")
+    with_body = [check for check in memo_checks if check.get("body")]
+    if not with_body:
+        lines.append("- （还没有可回读的简报正文）")
+    else:
+        for check in with_body:
+            lines.append(f"- **{check.get('label')}**（memo id {check.get('memo_id')}，{check.get('sent_at')}，"
+                         f"{len(check.get('body') or '')} 字）：{check.get('body')}")
     lines.append("")
 
     lines.append("## 2. 当前下一场（最近一轮）")
@@ -945,6 +962,16 @@ def run_cycle(client: Client, args: argparse.Namespace, state: dict[str, Any]) -
     }
 
     if target is None:
+        # 赛程已跑完：不再算简报，但仍要从服务器回读已发简报，审计里才有正文可查
+        _, memo_error, memo_items = existing_brief_labels(client)
+        if memo_error:
+            anomalies.append(memo_error)
+        memo_checks = verify_sent_memos(matches, memo_items, state)
+        state["memo_checks"] = memo_checks
+        for check in memo_checks:
+            if not check.get("ok"):
+                anomalies.append(f"简报内容与赛程不一致：{check.get('label')}（{check.get('note')}）")
+        result["memo_checks"] = memo_checks
         result["anomalies"] = anomalies
         return result
 
@@ -1139,7 +1166,28 @@ def main(argv: list[str] | None = None) -> int:
         try:
             result = run_cycle(client, args, state)
             state["login_count"] = client.login_count
-            LATEST_JSON.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+            if result.get("next_match"):
+                # 有下一场才覆盖「最新快照」，避免赛程跑完后用空壳盖掉最后一份简报
+                LATEST_JSON.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+            sent_checks = result.get("memo_checks") or []
+            if sent_checks:
+                SENT_JSON.write_text(
+                    json.dumps(
+                        {
+                            check["label"]: {
+                                "memo_id": check.get("memo_id"),
+                                "sent_at": check.get("sent_at"),
+                                "ok": check.get("ok"),
+                                "chars": len(check.get("body") or ""),
+                                "body": check.get("body"),
+                            }
+                            for check in sent_checks
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    ),
+                    encoding="utf-8",
+                )
             schedule_source = result.get("schedule_source", "?")
             matches_for_audit, _, _ = fetch_schedule(client, Path(args.schedule_csv))
             write_audit(

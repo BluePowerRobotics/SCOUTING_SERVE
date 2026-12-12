@@ -11,12 +11,12 @@
 
 口令规则（用户 2026-12-12 定的）：:
 
-    key = member_tzh  →  tzh19725     （汤子恒）
-    key = member_jx   →  jx19725      （金熙，两字母也算）
-    key = admin       →  admin19725   （管理号）
+    key = member_xxx  →  xxx19725     （姓名拼音首字母 + 固定后缀）
+    key = admin       →  管理号，同规则（码表只写本机 data/identities.json）
 
-注意：姓名首字母 + 固定数字很容易被猜到，配合登录失败 10 次/分/IP 的限频；
-怀疑泄漏就跑 ``python scripts/member-codes.py --rotate`` 全员换随机码，再改本脚本规则。
+注意：真实代号不进仓、不进日志、不显示在界面上；姓名首字母 + 固定数字很容易被猜到，
+配合登录失败 10 次/分/IP 的限频；怀疑泄漏就跑 ``python scripts/member-codes.py --rotate``
+全员换随机码，再改本脚本规则。
 """
 
 from __future__ import annotations

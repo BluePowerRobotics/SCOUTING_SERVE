@@ -78,6 +78,20 @@ def members_path() -> Path:
     return config_dir() / "members.json"
 
 
+def local_members_path() -> Path:
+    """真实队员名单（姓名不上公网仓库）：``data/members.json``，不入库、不进 git。
+
+    存在时优先于 ``backend/config/members.json``（占位名单，供新克隆/测试兜底）。
+    """
+    return data_root() / "data" / "members.json"
+
+
+def effective_members_path() -> Path:
+    """实际生效的名单：本机 ``data/members.json`` 优先，缺失则用仓库里的占位名单。"""
+    local = local_members_path()
+    return local if local.exists() else members_path()
+
+
 def frontend_dist() -> Path:
     """前端构建产物（生产由 StaticFiles 挂到 /）。"""
     return REPO_ROOT / "frontend" / "dist"

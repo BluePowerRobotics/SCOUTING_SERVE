@@ -40,10 +40,10 @@ export function LoginPage() {
       <main className="page-main login-main">
         <div className="login-card">
           <p className="login-kicker">Blue Power · FTC 赛场情报</p>
-          <h1>输入口令或队员码</h1>
+          <h1>输入口令或队员口令</h1>
           <p className="login-sub">
-            队员输自己的队员码，进去后身份固定、填表不用再选名字；公共口令供管理员和临时帮忙用，进去后再选名字。
-            令牌 1 小时有效。
+            队员输自己的口令（姓名首字母 + 19725，如汤子恒是 tzh19725），进去后身份固定、填表不用再选名字；
+            公共口令供管理员和临时帮忙用，进去后再选名字。令牌 1 小时有效。
           </p>
           <form onSubmit={submit}>
             <label className="login-label" htmlFor="login-password">
@@ -57,7 +57,7 @@ export function LoginPage() {
               autoComplete="current-password"
               autoFocus
               value={password}
-              placeholder="队伍口令，或你的 8 位队员码"
+              placeholder="队员口令（如 tzh19725），或公共口令"
               onChange={(event) => {
                 setPassword(event.target.value);
                 if (error) setError('');

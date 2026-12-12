@@ -12,7 +12,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from ..paths import config_dir, forms_path, members_path
+from ..paths import config_dir, effective_members_path, forms_path, members_path
 
 # 契约 §1：题型枚举（冻结）
 FIELD_TYPES = {
@@ -83,7 +83,8 @@ class ConfigStore:
     def load(self) -> None:
         """读盘 + 校验。失败抛 ConfigError，且不修改当前对象状态。"""
         forms_doc = _read_json(self.directory / "forms.json", "forms.json")
-        members = _read_json(self.directory / "members.json", "members.json")
+        members_file = effective_members_path()
+        members = _read_json(members_file, members_file.name)
         errors: list[str] = []
         forms = _validate_forms_doc(forms_doc, errors)
         normalized_members = _normalize_members(members, errors)

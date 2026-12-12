@@ -694,6 +694,35 @@ export function FormPage({ formType }: FormPageProps) {
     setImages((previous) => ({ ...previous, [key]: files }));
   }, []);
 
+  /**
+   * path_list 预设的 fills：只填空着的题，绝不覆盖已经填过的答案。
+   * 预设点一下只是「帮你填」，所以：
+   * - 值已存在（数字 0 也算已填、false 也算已填）→ 跳过；
+   * - 不写 touchedRef：用户随后还能自由改这两题；
+   * - 不改变 payload 形状，预设本身不产生任何新字段。
+   */
+  const applyPresetFills = useCallback(
+    (fills: Record<string, boolean | number> | undefined) => {
+      if (!fills) return;
+      // 函数式更新：选预设时 PathListField 刚把路线写进同一批状态，
+      // 用闭包里的 values 会把它覆盖掉（2026-12-13 无头验证发现）。
+      setValues((previous) => {
+        const next: FormValues = { ...previous };
+        for (const [key, value] of Object.entries(fills)) {
+          const current = next[key];
+          const empty =
+            current === undefined || current === null || current === '' ||
+            (Array.isArray(current) && current.length === 0);
+          if (!empty) continue;
+          next[key] = value;
+        }
+        return next;
+      });
+      setDirty(true);
+    },
+    [],
+  );
+
   // D-139：每题「+」补充文字。写进独立的 `field_notes`，**不进 payload**。
   const setFieldNote = useCallback((key: string, text: string) => {
     setFieldNotes((previous) => {
@@ -1166,6 +1195,7 @@ export function FormPage({ formType }: FormPageProps) {
           noteText={fieldNotes[field.key]}
           onNoteChange={setFieldNote}
           otherGroupLabel={otherGroupLabel}
+          onPresetFill={applyPresetFills}
         />
         {extras.length > 0 ? (
           <FieldExtras

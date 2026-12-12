@@ -35,12 +35,116 @@
           "key": "auto_paths",
           "core": true,
           "type": "path_list",
-          "label": "自动阶段路线（1 条，最多 20 个点）",
+          "label": "自动阶段是以下哪一种？",
           "required": false,
           "max_points_per_path": 20,
           "allow_multiple_paths": false,
           "max_paths": 5,
-          "note": "按顺序点：出发点 → HIVE 前 → 花朵 → HIVE 后 → 起始区，一路上车会经过的点都点上（最多 20 个点，点得越细路线越清楚）。只填一条；看不清就跳过。"
+          "note": "先点一个预设：路线、尝试发射次数、是否进 PARK 都会自动填好；都不是就点「其他」手画。预设只是帮你填表，不会单独存进数据库。",
+          "presets": [
+            {
+              "key": "auto_01",
+              "label": "相信队友，花朵翻两次",
+              "note": "最快一圈，先拿花区",
+              "points": [
+                [
+                  0.41,
+                  0.02
+                ],
+                [
+                  0.34,
+                  0.03
+                ],
+                [
+                  0.06,
+                  0.25
+                ]
+              ],
+              "fills": {
+                "auto_shot_attempts": 1,
+                "auto_park": true
+              }
+            },
+            {
+              "key": "auto_02",
+              "label": "独自行动",
+              "note": "大球路线",
+              "points": [
+                [
+                  0.41,
+                  0.97
+                ],
+                [
+                  0.05,
+                  0.98
+                ],
+                [
+                  0.38,
+                  0.25
+                ],
+                [
+                  0.04,
+                  0.65
+                ],
+                [
+                  0.41,
+                  0.25
+                ],
+                [
+                  0.33,
+                  0.03
+                ],
+                [
+                  0.07,
+                  0.24
+                ]
+              ],
+              "fills": {
+                "auto_shot_attempts": 1,
+                "auto_park": true
+              }
+            },
+            {
+              "key": "auto_03",
+              "label": "直接停泊/发球停泊",
+              "note": "两区都打，看时间",
+              "points": [
+                [
+                  0.4,
+                  0.98
+                ],
+                [
+                  0.05,
+                  0.26
+                ]
+              ],
+              "fills": {
+                "auto_park": true
+              }
+            },
+            {
+              "key": "auto_04",
+              "label": "发球填满停泊",
+              "note": "开局先抢 HIVE",
+              "points": [
+                [
+                  0.42,
+                  0.97
+                ],
+                [
+                  0.05,
+                  0.97
+                ],
+                [
+                  0.05,
+                  0.25
+                ]
+              ],
+              "fills": {
+                "auto_park": false
+              }
+            }
+          ]
         },
         {
           "key": "auto_park",

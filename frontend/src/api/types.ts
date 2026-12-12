@@ -32,6 +32,22 @@ export interface HiddenWhen {
 }
 
 /**
+ * path_list 的预设（docs/03 §10.1）：选一个就把路线 + 关联题一起填好。
+ * **只是填表加速器**：`points` 与手画路径同形（0–1 归一化，y 向下），
+ * `fills` 里的键会写进对应题；预设本身不进提交 payload，也不新增数据库键。
+ */
+export interface FieldPreset {
+  key: string;
+  label: string;
+  /** 卡片上的一句话说明，可缺省。 */
+  note?: string;
+  /** 与 PathValue.points 同形，按顺序的途经点。 */
+  points: NormPoint[];
+  /** 选中后自动填的题：只能指向 boolean / number 题。 */
+  fills?: Record<string, boolean | number>;
+}
+
+/**
  * 字段定义完全来自 GET /api/config/forms。
  * 前端不得内置任何题目：这里只描述「服务器可能给出的形状」。
  */
@@ -66,6 +82,8 @@ export interface FieldDef {
   step?: number;
   /** §10.1：联动隐藏条件。 */
   hidden_when?: HiddenWhen;
+  /** §10.1：path_list 的预设按钮（选一个自动填路线 + 关联题）。 */
+  presets?: FieldPreset[];
 }
 
 /** §10.1：表单分区（缺省单区）。数组顺序即渲染顺序。 */

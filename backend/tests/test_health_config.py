@@ -92,6 +92,30 @@ def test_on_field_extras_are_declared_and_exist(client):
     assert by_key["interference_score"]["type"] == "number"
 
 
+def test_auto_path_presets_are_valid_and_fill_existing_fields(client):
+    """docs/03 §10.1：预设只是填表加速器——points 是 0–1 坐标，fills 只能指向本表 boolean/number 题。"""
+    forms = client.get("/api/config/forms").json()["forms"]
+    by_key = {field["key"]: field for field in forms["on_field"]["fields"]}
+    auto_paths = by_key["auto_paths"]
+    presets = auto_paths.get("presets")
+    assert isinstance(presets, list) and len(presets) == 4
+    assert len({preset["key"] for preset in presets}) == 4
+    for preset in presets:
+        assert preset["label"]
+        assert 1 <= len(preset["points"]) <= auto_paths["max_points_per_path"]
+        for point in preset["points"]:
+            assert isinstance(point, list) and len(point) == 2
+            assert all(0 <= value <= 1 for value in point), "预设点必须是 0–1 归一化坐标"
+        for target, value in (preset.get("fills") or {}).items():
+            assert target in by_key, f"预设 {preset['key']} 指向不存在的题 {target}"
+            target_type = by_key[target]["type"]
+            if target_type == "boolean":
+                assert isinstance(value, bool)
+            else:
+                assert target_type == "number", f"预设 {preset['key']} 只能自动填 boolean/number 题"
+                assert not isinstance(value, bool) and isinstance(value, (int, float))
+
+
 def test_forms_etag_returns_304(client):
     first = client.get("/api/config/forms")
     etag = first.headers.get("etag")

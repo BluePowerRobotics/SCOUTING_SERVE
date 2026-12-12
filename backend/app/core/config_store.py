@@ -196,6 +196,9 @@ def _validate_forms_doc(doc: Any, errors: list[str]) -> dict[str, Any]:
                     errors.append(
                         f"{prefix}.fields[{field['key']}].extras: 附加子题 {name!r} 不能再挂附加子题"
                     )
+        # docs/03 §10.1（presets）：path_list 的纯前端便利配置，选预设只帮填表、不新增存储键。
+        for field in clean_fields:
+            _validate_presets(field, by_key, prefix, errors)
         forms[form_type] = {**form_def, "fields": clean_fields}
         # 契约 §10.1：field.section 必须指向本表单真实存在的分区，否则前端渲染会丢题。
         section_keys = {
@@ -329,6 +332,86 @@ def _validate_field(field: Any, prefix: str, errors: list[str]) -> dict[str, Any
     # 契约 §10.1（v0.2）新增可选键：全部可选、缺省有值，写错了要能当场发现。
     _validate_field_optionals(field, prefix, ftype, errors)
     return dict(field)
+
+
+def _validate_presets(
+    field: dict[str, Any], by_key: dict[str, dict[str, Any]], prefix: str, errors: list[str]
+) -> None:
+    """path_list 的可选键 ``presets``（docs/03 §10.1）。
+
+    每项 = ``{key,label,note?,points,fills?}``：
+    - ``points`` 是 0–1 归一化坐标（与 DrawingCanvas 同一套，y 向下），数量 ≤ max_points_per_path；
+    - ``fills`` 只允许指向本表已存在的 boolean/number 题，且值类型必须匹配——
+      预设点一下就把「尝试发射次数 / 是否进 PARK」填好，写错键等于静默改错数据。
+    """
+    presets = field.get("presets")
+    if presets is None:
+        return
+    if field.get("type") != "path_list":
+        errors.append(f"{prefix}.presets: 只有 path_list 字段能挂预设")
+        return
+    if not isinstance(presets, list) or not presets:
+        errors.append(f"{prefix}.presets: 必须是非空数组")
+        return
+    max_points = field.get("max_points_per_path") or 20
+    seen: set[str] = set()
+    for pi, preset in enumerate(presets):
+        pprefix = f"{prefix}.presets[{pi}]"
+        if not isinstance(preset, dict):
+            errors.append(f"{pprefix}: 必须是 {{key,label,points,fills?}} 对象")
+            continue
+        pkey = preset.get("key")
+        if not isinstance(pkey, str) or not pkey:
+            errors.append(f"{pprefix}.key: 必须是非空字符串")
+        elif pkey in seen:
+            errors.append(f"{pprefix}.key: 预设 key 重复：{pkey!r}")
+        else:
+            seen.add(pkey)
+        if not isinstance(preset.get("label"), str) or not str(preset.get("label")).strip():
+            errors.append(f"{pprefix}.label: 必须是非空字符串")
+        note = preset.get("note")
+        if note is not None and (not isinstance(note, str) or len(note) > 120):
+            errors.append(f"{pprefix}.note: 必须是不超过 120 字的字符串")
+        points = preset.get("points")
+        if not isinstance(points, list) or not points:
+            errors.append(f"{pprefix}.points: 必须是非空数组（按顺序的途经点）")
+        elif len(points) > max_points:
+            errors.append(f"{pprefix}.points: 超过 {max_points} 个点（实际 {len(points)}）")
+        else:
+            for qi, point in enumerate(points):
+                qprefix = f"{pprefix}.points[{qi}]"
+                if not isinstance(point, (list, tuple)) or len(point) != 2:
+                    errors.append(f"{qprefix}: 必须是 [x, y] 两个数字（归一化坐标）")
+                    continue
+                for axis, value in zip(("x", "y"), point):
+                    if (
+                        isinstance(value, bool)
+                        or not isinstance(value, (int, float))
+                        or not 0 <= value <= 1
+                    ):
+                        errors.append(
+                            f"{qprefix}.{axis}: 必须是 0–1 之间的数字（归一化坐标，不是 0–100）"
+                        )
+        fills = preset.get("fills")
+        if fills is None:
+            continue
+        if not isinstance(fills, dict):
+            errors.append(f"{pprefix}.fills: 必须是 {{字段key: 值}} 对象")
+            continue
+        for target_key, value in fills.items():
+            target = by_key.get(target_key)
+            if target is None:
+                errors.append(f"{pprefix}.fills: 引用了不存在的字段 {target_key!r}")
+                continue
+            target_type = target.get("type")
+            if target_type == "boolean":
+                if not isinstance(value, bool):
+                    errors.append(f"{pprefix}.fills.{target_key}: boolean 题只能填 true/false")
+            elif target_type == "number":
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    errors.append(f"{pprefix}.fills.{target_key}: number 题只能填数字")
+            else:
+                errors.append(f"{pprefix}.fills.{target_key}: 只能自动填 boolean/number 题")
 
 
 def _validate_field_optionals(field: dict[str, Any], prefix: str, ftype: str, errors: list[str]) -> None:

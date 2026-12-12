@@ -23,6 +23,8 @@ interface FieldRendererProps {
   onNoteChange?: (key: string, text: string) => void;
   /** 单选「其他」展开按钮的文字，来自 form 级 `other_group_label`（docs/03 §10.1）。 */
   otherGroupLabel?: string;
+  /** path_list 预设选中后要自动填的关联题（docs/03 §10.1）。 */
+  onPresetFill?: (fills: Record<string, boolean | number>) => void;
 }
 
 /**
@@ -40,6 +42,7 @@ export function FieldRenderer({
   noteText,
   onNoteChange,
   otherGroupLabel,
+  onPresetFill,
 }: FieldRendererProps) {
   // 照片不强制（docs/03 §10.1 / D-144）：图片走独立上传端点，连「必填」标签都不该出现
   const required = field.required === true && field.type !== 'image';
@@ -171,6 +174,7 @@ export function FieldRenderer({
           field={field}
           value={value}
           disabled={disabled}
+          onPresetFill={onPresetFill}
           onChange={(next) => onValueChange(field.key, next)}
         />
       ) : null}

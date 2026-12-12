@@ -52,6 +52,10 @@ LOGS = ROOT / "logs"
 DEPLOY = ROOT / "deploy"
 DATA = ROOT / "data"
 
+# 公网临时关闭开关：文件存在时守护进程不启动 cloudflared（局域网照常）。
+# 删除该文件并重启守护任务即恢复公网。比赛日前的“先不开公网”就靠它。
+TUNNEL_OFF_FLAG = DEPLOY / "tunnel-off.flag"
+
 GUARD_LOG = LOGS / "guard.log"
 ALERT_LOG = LOGS / "security-alerts.log"
 STATUS_JSON = LOGS / "guard-status.json"
@@ -755,9 +759,10 @@ class Guard:
     def write_who(self) -> None:
         rows = self.online_rows()
         total_requests = self.totals["requests"]
+        tunnel_text = "（已按开关关闭）" if TUNNEL_OFF_FLAG.exists() else (self.url or "（等待隧道）")
         lines = [
             "# 公网接入实时使用人（每 15 秒自动刷新）",
-            f"# 生成时间：{ts_text()}    公网地址：{self.url or '（等待隧道）'}",
+            f"# 生成时间：{ts_text()}    公网地址：{tunnel_text}",
             f"# 后端：{'健康' if self.server_ok else '异常'}   公网：{'连通' if self.public_ok else '未连通/未知'}   "
             f"在线：{len(rows)} 人（30 分钟内）  今日请求：{total_requests} 次",
             "#",
@@ -946,6 +951,19 @@ class Guard:
         self.public_ok = False
 
     def ensure_tunnel(self, now: float) -> None:
+        if TUNNEL_OFF_FLAG.exists():
+            if self.tunnel_proc is not None or self.tunnel_pid is not None:
+                self.log("检测到 deploy/tunnel-off.flag：关闭公网临时隧道（局域网不受影响）", "WARNING")
+                self.kill_tunnel()
+                self.url = None
+                note = "（公网已关闭：deploy/tunnel-off.flag 存在；删除该文件并重启守护任务即可恢复公网）\n"
+                for path in URL_FILES:
+                    try:
+                        write_atomic(path, note)
+                    except OSError:
+                        pass
+            self.public_ok = False
+            return
         if self.tunnel_proc is not None:
             code = self.tunnel_proc.poll()
             if code is not None:
@@ -1013,6 +1031,9 @@ class Guard:
             self.next_server_start = time.monotonic() + 3
 
     def check_public(self) -> None:
+        if TUNNEL_OFF_FLAG.exists():
+            self.public_ok = False
+            return
         if not self.url:
             self.public_ok = False
             return
@@ -1069,6 +1090,15 @@ class Guard:
             self.url = self.read_known_url()
             self.log(f"发现已在运行的 cloudflared pid={self.tunnel_pid}，沿用现有隧道地址 {self.url or '（未知）'}", "WARNING")
 
+        if TUNNEL_OFF_FLAG.exists():
+            note = "（公网已关闭：deploy/tunnel-off.flag 存在；删除该文件并重启守护任务即可恢复公网）\n"
+            for path in URL_FILES:
+                try:
+                    write_atomic(path, note)
+                except OSError:
+                    pass
+            self.log("deploy/tunnel-off.flag 存在：本次启动不开放公网，只服务局域网", "WARNING")
+
         next_local = 0.0
         next_public = 0.0
         next_status = 0.0
@@ -1119,11 +1149,16 @@ class Guard:
         public_ok = probe_public(url) if url else False
         lines = [
             f"后端：{'健康' if local_ok else '异常'}（{LOCAL_HEALTH}）",
-            f"临时隧道：{url or '未找到地址'}（{'公网可达' if public_ok else '公网不可达'}）",
+        ]
+        if TUNNEL_OFF_FLAG.exists():
+            lines.append("临时隧道：已关闭（deploy/tunnel-off.flag 存在；局域网不受影响）")
+        else:
+            lines.append(f"临时隧道：{url or '未找到地址'}（{'公网可达' if public_ok else '公网不可达'}）")
+        lines.append(
             f"今日请求：{self.totals['requests']} 次；登录 {self.totals['login_ok']} 次；"
             f"登录失败 {self.totals['login_failed']} 次；404 {self.totals['not_found_404']} 次；"
-            f"401 {self.totals['unauthorized_401']} 次；429 {self.totals['ratelimited_429']} 次",
-        ]
+            f"401 {self.totals['unauthorized_401']} 次；429 {self.totals['ratelimited_429']} 次"
+        )
         rows = self.online_rows()
         if rows:
             lines.append("在线使用人（30 分钟内）：")

@@ -16,6 +16,7 @@ deploy/cloudflared/*.json
 deploy/cloudflared/*.yml
 !deploy/cloudflared/config.example.yml
 deploy/tunnel-url.txt
+deploy/tunnel-off.flag
 deploy/*.local.*
 
 # ---- 数据库与备份 ----

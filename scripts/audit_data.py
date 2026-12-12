@@ -300,8 +300,9 @@ def audit_teams(conn: sqlite3.Connection) -> dict[str, Any]:
         "placeholder_sample": [r["team_key"] for r in placeholder[:5]],
         "ally": [r["team_key"] for r in rows if r["is_ally"]],
         "rival": [r["team_key"] for r in rows if r["is_rival"]],
-        "with_city": sum(1 for r in rows if r["city"]),
-        "with_organization": sum(1 for r in rows if r["organization"]),
+        # v3 起 team 不再有 city/organization 两列，老库也能跑（缺列给 None）
+        "with_city": sum(1 for r in rows if r.get("city")),
+        "with_organization": sum(1 for r in rows if r.get("organization")),
         "with_note": sum(1 for r in rows if (r["note"] or "").strip()),
         "samples": rows[:3],
         "updated_last": max((r["updated_at"] or "") for r in rows) if rows else None,

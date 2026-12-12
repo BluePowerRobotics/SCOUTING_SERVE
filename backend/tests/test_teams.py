@@ -91,13 +91,32 @@ def test_import_teams_empty_file(api):
 
 
 def test_team_row_survives_in_db(api, client):
-    api.import_teams([("20001", "B队", "广州", "广雅中学")])
+    api.import_teams([("20001", "B队")])
     db = db_rows(client)
     try:
         assert count(db, "team") == 1
         row = db.execute("SELECT * FROM team").fetchone()
         assert row["team_name"] == "B队"
-        assert row["city"] == "广州"
-        assert row["organization"] == "广雅中学"
+        columns = {info[1] for info in db.execute("PRAGMA table_info(team)")}
+        # docs/22 §2.1：v3 起 team 不再有城市/组织两列
+        assert "city" not in columns
+        assert "organization" not in columns
+    finally:
+        db.close()
+
+
+def test_old_team_csv_with_city_columns_is_still_accepted(api, client):
+    """老 CSV 带 city/organization 列时按未识别列忽略，不再报错也不落库。"""
+    resp = api.import_teams(
+        [("20002", "C队", "广州", "广雅中学")],
+        headers=("team_key", "team_name", "city", "organization"),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["imported"] == 1
+    db = db_rows(client)
+    try:
+        row = db.execute("SELECT * FROM team WHERE team_key = '20002'").fetchone()
+        assert row["team_name"] == "C队"
+        assert "city" not in row.keys()
     finally:
         db.close()

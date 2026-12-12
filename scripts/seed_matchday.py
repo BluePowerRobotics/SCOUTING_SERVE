@@ -143,11 +143,10 @@ def schedule_csv(quads: list[list[str]], day: str, start_hm: str) -> str:
 def teams_csv() -> str:
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
-    writer.writerow(["team_number", "team_name", "city", "organization"])
+    writer.writerow(["team_number", "team_name"])
     for key in OTHER_TEAMS:
-        n = int(key)
-        writer.writerow([key, f"队伍{key}", "测试市", f"测试中学 {n - 10000 + 1} 队"])
-    writer.writerow([MY_TEAM, "我方19725", "测试市", "本队"])
+        writer.writerow([key, f"队伍{key}"])
+    writer.writerow([MY_TEAM, "我方19725"])
     return out.getvalue()
 
 

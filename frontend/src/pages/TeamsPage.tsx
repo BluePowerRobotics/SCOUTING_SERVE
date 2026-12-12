@@ -130,9 +130,6 @@ export function TeamsPage() {
               <div className="team-key">{team.team_key}</div>
               <div className="team-info">
                 <strong>{team.team_name || '未命名队伍'}</strong>
-                <span className="team-org">
-                  {[team.city, team.organization].filter(Boolean).join(' · ') || '暂无城市/单位信息'}
-                </span>
                 {team.note ? <span className="team-note">{team.note}</span> : null}
               </div>
               <div className="team-badges">

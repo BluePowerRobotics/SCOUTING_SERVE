@@ -433,8 +433,6 @@ export function FormPage({ formType }: FormPageProps) {
         byKey.get(key) ?? {
           team_key: key,
           team_name: null,
-          city: null,
-          organization: null,
           is_ally: null,
           is_rival: null,
           note: null,

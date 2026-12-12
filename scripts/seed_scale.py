@@ -5,7 +5,7 @@
 CSV 导入、图片处理与并发合并逻辑。
 
 接口依据（GET /openapi.json 实测）：
-  - 队伍只能 CSV 导入：POST /api/teams/import   （列 team_number,team_name,city,organization）
+  - 队伍只能 CSV 导入：POST /api/teams/import   （列 team_number,team_name；city/organization 已废弃）
   - 赛程只能 CSV 导入：POST /api/matches/import（列 match_label,match_no,scheduled_at,red_1,red_2,blue_1,blue_2）
   - 答卷：POST /api/responses
   - 图片：POST /api/responses/{id}/images（字段名 files，可多张）
@@ -210,9 +210,9 @@ def main() -> int:
 
     # ---- 1. 队伍 CSV 导入
     print("\n== 1. 队伍 CSV 导入 ==")
-    lines = ["team_number,team_name,city,organization"]
+    lines = ["team_number,team_name"]
     for idx, key in enumerate(team_keys):
-        lines.append(f"{key},{TEAM_NAMES[idx % len(TEAM_NAMES)]},深圳,测试导入")
+        lines.append(f"{key},{TEAM_NAMES[idx % len(TEAM_NAMES)]}")
     csv_bytes = ("\n".join(lines) + "\n").encode("utf-8-sig")
     st, body = http_files(base, "/api/teams/import",
                           [("file", "teams.csv", csv_bytes, "text/csv")])

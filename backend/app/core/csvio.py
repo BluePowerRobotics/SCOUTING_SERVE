@@ -21,8 +21,7 @@ TEAM_KEY_RE = re.compile(r"^\d{4,5}$")
 TEAM_HEADER_ALIASES: dict[str, tuple[str, ...]] = {
     "team_key": ("team_number", "team_key", "team_no", "number", "队号", "队伍编号", "队伍号", "编号"),
     "team_name": ("team_name", "name", "队名", "队伍名称", "名称"),
-    "city": ("city", "城市", "地区"),
-    "organization": ("organization", "org", "school", "学校", "机构", "单位", "所属学校"),
+    # city / organization 已删（docs/22 §2.1）：老 CSV 里带这两列时按未识别列忽略。
     "is_ally": ("is_ally", "ally", "友军"),
     "is_rival": ("is_rival", "rival", "对手"),
     "note": ("note", "备注"),
@@ -104,8 +103,6 @@ def parse_teams_csv(data: bytes) -> tuple[list[dict[str, Any]], list[dict[str, A
             {
                 "team_key": key,
                 "team_name": name,
-                "city": row.get("city") or None,
-                "organization": row.get("organization") or None,
                 "is_ally": _truthy(row.get("is_ally", "")),
                 "is_rival": _truthy(row.get("is_rival", "")),
                 "note": row.get("note") or None,

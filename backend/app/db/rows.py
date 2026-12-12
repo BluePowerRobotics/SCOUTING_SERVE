@@ -41,8 +41,6 @@ def team_dict(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
     return {
         "team_key": row["team_key"],
         "team_name": row["team_name"],
-        "city": row["city"],
-        "organization": row["organization"],
         "is_ally": _flag(row["is_ally"]),
         "is_rival": _flag(row["is_rival"]),
         "note": row["note"],

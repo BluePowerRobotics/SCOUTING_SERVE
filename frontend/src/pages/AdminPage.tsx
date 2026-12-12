@@ -24,7 +24,7 @@ type ImportOutcome = TeamImportResult | MatchImportResult;
 type FlagField = 'is_ally' | 'is_rival';
 type ImportKind = 'team' | 'match';
 
-const TEAM_CSV_HEADER = 'team_number,team_name,city,organization';
+const TEAM_CSV_HEADER = 'team_number,team_name';
 const MATCH_CSV_HEADER = 'match_label,match_no,scheduled_at,red_1,red_2,blue_1,blue_2';
 
 function numberText(value: unknown): string {
@@ -440,8 +440,6 @@ export function AdminPage() {
                 <tr>
                   <th scope="col">队号</th>
                   <th scope="col">队名</th>
-                  <th scope="col">城市</th>
-                  <th scope="col">组织</th>
                   <th scope="col">是否我方/盟友</th>
                   <th scope="col">是否对手</th>
                 </tr>
@@ -454,8 +452,6 @@ export function AdminPage() {
                     <tr key={team.team_key}>
                       <td>{team.team_key}</td>
                       <td>{team.team_name || '—'}</td>
-                      <td>{team.city || '—'}</td>
-                      <td>{team.organization || '—'}</td>
                       <td>
                         <FlagButton
                           active={Boolean(team.is_ally)}

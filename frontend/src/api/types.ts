@@ -103,8 +103,6 @@ export type FieldNotes = Record<string, string>;
 export interface Team {
   team_key: string;
   team_name?: string | null;
-  city?: string | null;
-  organization?: string | null;
   is_ally?: boolean | null;
   is_rival?: boolean | null;
   note?: string | null;

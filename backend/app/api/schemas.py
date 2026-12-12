@@ -11,8 +11,6 @@ class TeamPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     team_name: str | None = None
-    city: str | None = None
-    organization: str | None = None
     note: str | None = None
     is_ally: bool | None = None
     is_rival: bool | None = None

@@ -4,7 +4,7 @@
 
 1. ``forms.json`` 升 ``0.2.0``、``direct`` 下线、on_field 分 part1/part2、新字段与删掉的旧字段；
 2. 字段约束（热区 ≤10、路径 5×5、tips 0–20、1–5 打分、命中率 step=5）；
-3. ``SCHEMA_VER = 2`` / ``team_pick`` 表 / ``002`` 迁移脚本 / v1 旧库原地升级；
+3. ``SCHEMA_VER = 3`` / ``team_pick`` 表 / ``002``+``003`` 迁移脚本 / v1→v3、v2→v3 旧库原地升级；
 4. ``field_notes`` 往返、未知 key、超长、空串删、PATCH 与 refill 浅合并、``edit_log``；
 5. tips 合计 >20 的软标记（仍然保存）；
 6. 报告三端点新形状（16 列顺序与 null 语义、单队聚合键、简报 picks 与队友门控）；
@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -193,10 +194,11 @@ def test_forms_field_constraints_match_contract(client):
 
 
 # ---------------------------------------------------------------------- 3. schema / 迁移
-def test_schema_module_is_v2_and_migration_exists():
+def test_schema_module_is_v3_and_migrations_exist():
     from app.db import schema as schema_module
 
-    assert schema_module.SCHEMA_VER == 2
+    # v3（docs/04 §13.7）：清库后 team 不再有 city/organization
+    assert schema_module.SCHEMA_VER == 3
 
     ddl = "\n".join(schema_module.DDL)
     assert "CREATE TABLE IF NOT EXISTS team_pick" in ddl
@@ -204,6 +206,10 @@ def test_schema_module_is_v2_and_migration_exists():
         assert column in ddl
     # docs/04 §13.1：新库一次建到位
     assert "field_notes" in ddl
+    team_ddl = re.search(r"CREATE TABLE IF NOT EXISTS team \((.*?)\n    \)", ddl, re.S)
+    assert team_ddl is not None, "team 建表语句必须存在"
+    assert "city" not in team_ddl.group(1)
+    assert "organization" not in team_ddl.group(1)
 
     migration = REPO_ROOT / "db" / "migrations" / "002_field_notes_and_team_pick.sql"
     assert migration.is_file(), "docs/04 §13 的迁移脚本必须存在"
@@ -211,6 +217,13 @@ def test_schema_module_is_v2_and_migration_exists():
     assert "ALTER TABLE raw_response ADD COLUMN field_notes TEXT" in text
     assert "CREATE TABLE IF NOT EXISTS team_pick" in text
     assert "user_version" in text
+
+    v3_migration = REPO_ROOT / "db" / "migrations" / "003_drop_team_city_org.sql"
+    assert v3_migration.is_file(), "docs/04 §13.7 的迁移脚本必须存在"
+    v3_text = v3_migration.read_text(encoding="utf-8")
+    assert "ALTER TABLE team DROP COLUMN city" in v3_text
+    assert "ALTER TABLE team DROP COLUMN organization" in v3_text
+    assert "user_version = 3" in v3_text
 
 
 V1_RAW_RESPONSE = """
@@ -234,7 +247,7 @@ CREATE TABLE raw_response (
 
 
 def test_v1_database_upgrades_in_place(tmp_path):
-    """docs/04 §13.5：老库原地加列/建表，不重建表、不丢行、写 user_version=2。"""
+    """docs/04 §13.5：老库原地加列/建表，不重建表、不丢行、写 user_version=3。"""
     from app.db import schema as schema_module
 
     db_file = tmp_path / "v1.db"
@@ -252,7 +265,7 @@ def test_v1_database_upgrades_in_place(tmp_path):
 
     columns = {row[1] for row in conn.execute("PRAGMA table_info(raw_response)")}
     assert "field_notes" in columns, "v1 旧库必须补上 field_notes 列"
-    assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 2
+    assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 3
     assert conn.execute("SELECT count(*) FROM raw_response").fetchone()[0] == 1, "升级不许丢数据"
     tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert "team_pick" in tables
@@ -266,6 +279,50 @@ def test_v1_database_upgrades_in_place(tmp_path):
 
 
 # ---------------------------------------------------------------------- 4. field_notes
+
+V2_TEAM = """
+CREATE TABLE team (
+    team_key     TEXT PRIMARY KEY,
+    team_name    TEXT NOT NULL,
+    city         TEXT,
+    organization TEXT,
+    is_ally      INTEGER NOT NULL DEFAULT 0,
+    is_rival     INTEGER NOT NULL DEFAULT 0,
+    note         TEXT,
+    created_at   TEXT,
+    updated_at   TEXT
+)
+"""
+
+
+def test_v2_database_drops_team_city_organization_in_place(tmp_path):
+    """docs/04 §13.7：v2 库原地删两列，team 行不丢、其它表不受影响。"""
+    from app.db import schema as schema_module
+
+    db_file = tmp_path / "v2.db"
+    conn = sqlite3.connect(db_file)
+    conn.row_factory = sqlite3.Row
+    conn.execute(V2_TEAM)
+    conn.execute(
+        "INSERT INTO team (team_key, team_name, city, organization) VALUES ('20001', '老队伍', '广州', '广雅中学')"
+    )
+    conn.execute("PRAGMA user_version = 2")
+    conn.commit()
+
+    schema_module.init_db(conn, "0.2.0")
+
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(team)")}
+    assert "city" not in columns
+    assert "organization" not in columns
+    assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 3
+    row = conn.execute("SELECT * FROM team").fetchone()
+    assert row["team_key"] == "20001" and row["team_name"] == "老队伍", "升级不许丢行"
+
+    schema_module.init_db(conn, "0.2.0")  # 幂等
+    assert conn.execute("SELECT count(*) FROM team").fetchone()[0] == 1
+    conn.close()
+
+
 def test_field_notes_roundtrip_validation_and_edit_log(api, client):
     api.seed_two_teams()
     created = api.off_field(

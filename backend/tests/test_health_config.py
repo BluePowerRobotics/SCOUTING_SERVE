@@ -22,7 +22,7 @@ def test_health_reports_db_and_capabilities(client):
     body = resp.json()
     assert body["status"] == "ok"
     assert body["db"] == "ok"
-    assert body["schema_ver"] == 2
+    assert body["schema_ver"] == 3
     assert body["config_ver"] == "0.2.0"
     assert body["json1"] is True
     assert body["wal"] is True

@@ -55,7 +55,7 @@ def list_teams(
 
 @router.post("/teams/import")
 async def import_teams(
-    file: UploadFile = File(..., description="队伍 CSV：team_number,team_name,city,organization"),
+    file: UploadFile = File(..., description="队伍 CSV：team_number,team_name（city/organization 已废弃，传了也忽略）"),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> dict[str, Any]:
     data = await file.read()
@@ -72,12 +72,10 @@ async def import_teams(
                 imported += 1
             conn.execute(
                 """
-                INSERT INTO team (team_key, team_name, city, organization, is_ally, is_rival, note)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO team (team_key, team_name, is_ally, is_rival, note)
+                VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(team_key) DO UPDATE SET
                     team_name    = excluded.team_name,
-                    city         = COALESCE(excluded.city, team.city),
-                    organization = COALESCE(excluded.organization, team.organization),
                     -- 用 MAX 合并：CSV 里没有友军/对手列时不会把人工标记清掉
                     is_ally      = MAX(team.is_ally, excluded.is_ally),
                     is_rival     = MAX(team.is_rival, excluded.is_rival),
@@ -87,8 +85,6 @@ async def import_teams(
                 (
                     team["team_key"],
                     team["team_name"],
-                    team["city"],
-                    team["organization"],
                     int(team["is_ally"]),
                     int(team["is_rival"]),
                     team["note"],
@@ -120,7 +116,7 @@ def patch_team(
         if not name:
             raise ApiError(400, "VALIDATION_ERROR", "队名不能改成空字符串", "team_name")
         updates["team_name"] = name
-    for key in ("city", "organization", "note"):
+    for key in ("note",):
         if key in provided:
             value = getattr(body, key)
             updates[key] = (value or "").strip() or None

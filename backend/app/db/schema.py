@@ -11,7 +11,10 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VER = 2
+SCHEMA_VER = 3
+# v3（docs/22 §2.1）：删掉 team.city / team.organization。清库后这两列既无输入位、
+# 也无任何导出（CSV 只有 team_number,team_name），留着只是噪声；改表走本文件迁移，
+# 不做「表重建」——SQLite ≥3.35 直接 DROP COLUMN。
 
 DDL: tuple[str, ...] = (
     """
@@ -33,8 +36,6 @@ DDL: tuple[str, ...] = (
                           AND team_key NOT GLOB '*[^0-9]*'
                       ),
         team_name     TEXT NOT NULL,
-        city          TEXT,
-        organization  TEXT,
         is_ally       INTEGER NOT NULL DEFAULT 0 CHECK (is_ally IN (0,1)),
         is_rival      INTEGER NOT NULL DEFAULT 0 CHECK (is_rival IN (0,1)),
         note          TEXT,
@@ -154,7 +155,8 @@ def init_db(conn: sqlite3.Connection, config_ver: str) -> dict[str, Any]:
 
     version = int(conn.execute("PRAGMA user_version").fetchone()[0])
     if version < SCHEMA_VER:
-        # docs/04 §13.5：v1 库原地升级（不重建表、不丢数据），新库一次建到位。
+        # docs/04 §13.5：v1/v2 库原地升级（不重建表、不丢数据），新库一次建到位。
+        _migrate(conn, version)
         conn.execute(f"PRAGMA user_version = {SCHEMA_VER}")
     elif version > SCHEMA_VER:  # pragma: no cover - 降级部署的防线
         raise RuntimeError(
@@ -171,6 +173,23 @@ def init_db(conn: sqlite3.Connection, config_ver: str) -> dict[str, Any]:
     )
     conn.execute("UPDATE app_config SET config_ver = ?, schema_ver = ? WHERE id = 1", (config_ver, SCHEMA_VER))
     return capabilities(conn)
+
+
+def _migrate(conn: sqlite3.Connection, from_version: int) -> None:
+    """按 ``PRAGMA user_version`` 做增量迁移（只加/删列，不重建表）。
+
+    每个分支必须可重入：老库可能因为中途崩溃停在半路，启动时要能续上。
+    """
+    if from_version < 3:
+        # v3：清掉 team 的城市/组织两列（老库才有；新库 DDL 已经不含）。
+        _drop_columns(conn, "team", ("city", "organization"))
+
+
+def _drop_columns(conn: sqlite3.Connection, table: str, columns: tuple[str, ...]) -> None:
+    existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+    for column in columns:
+        if column in existing:
+            conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
 
 
 def _ensure_columns(conn: sqlite3.Connection) -> None:

@@ -108,7 +108,7 @@ class Api:
     def import_teams(
         self,
         rows: Sequence[Sequence[str]],
-        headers: Sequence[str] = ("team_key", "team_name", "city", "organization"),
+        headers: Sequence[str] = ("team_key", "team_name"),
     ):
         lines = [",".join(headers)] + [",".join(row) for row in rows]
         return self.teams_csv("\n".join(lines))

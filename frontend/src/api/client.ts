@@ -303,7 +303,7 @@ export function getTeams(q?: string, limit = 500): Promise<TeamListResponse> {
 export function patchTeam(
   teamKey: string,
   patch: Partial<
-    Pick<Team, 'team_name' | 'city' | 'organization' | 'note' | 'is_ally' | 'is_rival'>
+    Pick<Team, 'team_name' | 'note' | 'is_ally' | 'is_rival'>
   >,
 ): Promise<TeamPatchResult> {
   return request<TeamPatchResult>(`/teams/${encodeURIComponent(teamKey)}`, {

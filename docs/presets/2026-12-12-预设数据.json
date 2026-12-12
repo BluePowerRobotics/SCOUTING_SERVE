@@ -1,0 +1,448 @@
+{
+  "schema": "scouting.presets/v1",
+  "source": "docs/presets/预设填写器.html",
+  "filled_by": "",
+  "note": "",
+  "filled_at": "2026-12-12T13:20:44.789Z",
+  "mirror": {
+    "enabled": true,
+    "axis": "vertical_center",
+    "formula": "x' = 100 - x"
+  },
+  "zones": {
+    "red": [
+      {
+        "key": "park_1",
+        "name": "红方停车区①",
+        "x1": 0,
+        "y1": 16,
+        "x2": 11,
+        "y2": 36,
+        "calibrated": true
+      },
+      {
+        "key": "park_2",
+        "name": "红方停车区②",
+        "x1": 0,
+        "y1": 90,
+        "x2": 11,
+        "y2": 100,
+        "calibrated": true
+      },
+      {
+        "key": "hive_up",
+        "name": "红方 HIVE（上）",
+        "x1": 33,
+        "y1": 36,
+        "x2": 49,
+        "y2": 48,
+        "calibrated": true
+      },
+      {
+        "key": "hive_low",
+        "name": "红方 HIVE（下）",
+        "x1": 33,
+        "y1": 53,
+        "x2": 49,
+        "y2": 70,
+        "calibrated": true
+      },
+      {
+        "key": "flower",
+        "name": "花区（小球）",
+        "x1": 0,
+        "y1": 0,
+        "x2": 0,
+        "y2": 0,
+        "calibrated": false
+      },
+      {
+        "key": "nectar",
+        "name": "蜜区（大球）",
+        "x1": 0,
+        "y1": 0,
+        "x2": 0,
+        "y2": 0,
+        "calibrated": false
+      },
+      {
+        "key": "seam",
+        "name": "中缝（穿篮窄缝）",
+        "x1": 25,
+        "y1": 46,
+        "x2": 75,
+        "y2": 54,
+        "calibrated": true
+      }
+    ]
+  },
+  "auto": [
+    {
+      "id": "AUTO-01",
+      "name": "相信队友，花朵翻两次",
+      "mirror": true,
+      "points": [
+        [
+          41,
+          2
+        ],
+        [
+          34,
+          3
+        ],
+        [
+          6,
+          25
+        ]
+      ],
+      "start_zone": "其他",
+      "end_zone": "红PARK",
+      "typical_shots": 1,
+      "park": true,
+      "note": ""
+    },
+    {
+      "id": "AUTO-02",
+      "name": "独自行动",
+      "mirror": true,
+      "points": [
+        [
+          41,
+          97
+        ],
+        [
+          5,
+          98
+        ],
+        [
+          38,
+          25
+        ],
+        [
+          4,
+          65
+        ],
+        [
+          41,
+          25
+        ],
+        [
+          33,
+          3
+        ],
+        [
+          7,
+          24
+        ]
+      ],
+      "start_zone": "红装填区",
+      "end_zone": "红PARK",
+      "typical_shots": 1,
+      "park": true,
+      "note": ""
+    },
+    {
+      "id": "AUTO-03",
+      "name": "直接停泊/发球停泊",
+      "mirror": true,
+      "points": [
+        [
+          40,
+          98
+        ],
+        [
+          5,
+          26
+        ]
+      ],
+      "start_zone": "红装填区",
+      "end_zone": "红PARK",
+      "typical_shots": null,
+      "park": true,
+      "note": ""
+    },
+    {
+      "id": "AUTO-04",
+      "name": "发球填满停泊",
+      "mirror": true,
+      "points": [
+        [
+          42,
+          97
+        ],
+        [
+          5,
+          97
+        ],
+        [
+          5,
+          25
+        ]
+      ],
+      "start_zone": "红装填区",
+      "end_zone": "红PARK",
+      "typical_shots": null,
+      "park": false,
+      "note": "开局先抢 HIVE"
+    },
+    {
+      "id": "AUTO-05",
+      "name": "红方·只停泊",
+      "mirror": false,
+      "points": [],
+      "start_zone": "红装填区",
+      "end_zone": "红PARK",
+      "typical_shots": null,
+      "park": false,
+      "note": "对照组：不采不投"
+    },
+    {
+      "id": "AUTO-06",
+      "name": "红方·自定义 A",
+      "mirror": true,
+      "points": [],
+      "start_zone": "红装填区",
+      "end_zone": "红PARK",
+      "typical_shots": null,
+      "park": false,
+      "note": ""
+    },
+    {
+      "id": "AUTO-07",
+      "name": "红方·自定义 B",
+      "mirror": true,
+      "points": [],
+      "start_zone": "红装填区",
+      "end_zone": "红PARK",
+      "typical_shots": null,
+      "park": false,
+      "note": ""
+    }
+  ],
+  "teleop": [
+    {
+      "id": "TELE-01",
+      "name": "红·花区小循环",
+      "mirror": true,
+      "points": [],
+      "loop_seconds": null,
+      "score_per_loop": null,
+      "ball_type": "small",
+      "note": "下花区 → 红 HIVE → 回"
+    },
+    {
+      "id": "TELE-02",
+      "name": "红·蜜区大循环",
+      "mirror": true,
+      "points": [],
+      "loop_seconds": null,
+      "score_per_loop": null,
+      "ball_type": "large",
+      "note": "上蜜区 → 红 HIVE → 回"
+    },
+    {
+      "id": "TELE-03",
+      "name": "红·穿中缝双区",
+      "mirror": true,
+      "points": [],
+      "loop_seconds": null,
+      "score_per_loop": null,
+      "ball_type": "mixed",
+      "note": "穿 HIVE 中间窄缝"
+    },
+    {
+      "id": "TELE-04",
+      "name": "红·单边来回",
+      "mirror": true,
+      "points": [],
+      "loop_seconds": null,
+      "score_per_loop": null,
+      "ball_type": "mixed",
+      "note": "不穿中缝"
+    },
+    {
+      "id": "TELE-05",
+      "name": "红·自定义 A",
+      "mirror": true,
+      "points": [],
+      "loop_seconds": null,
+      "score_per_loop": null,
+      "ball_type": "mixed",
+      "note": ""
+    },
+    {
+      "id": "TELE-06",
+      "name": "红·自定义 B",
+      "mirror": true,
+      "points": [],
+      "loop_seconds": null,
+      "score_per_loop": null,
+      "ball_type": "mixed",
+      "note": ""
+    }
+  ],
+  "defense": [
+    {
+      "id": "DEF-01",
+      "name": "封红 HIVE 出球口",
+      "mirror": true,
+      "anchors": [],
+      "coverage": "红 HIVE 前",
+      "target_loop": "红方得分循环",
+      "note": ""
+    },
+    {
+      "id": "DEF-02",
+      "name": "卡花区入口",
+      "mirror": true,
+      "anchors": [],
+      "coverage": "花区入口",
+      "target_loop": "花区小循环",
+      "note": ""
+    },
+    {
+      "id": "DEF-03",
+      "name": "卡蜜区出口",
+      "mirror": true,
+      "anchors": [],
+      "coverage": "蜜区出口",
+      "target_loop": "蜜区大循环",
+      "note": ""
+    },
+    {
+      "id": "DEF-04",
+      "name": "中缝切断",
+      "mirror": true,
+      "anchors": [],
+      "coverage": "中缝",
+      "target_loop": "穿中双区",
+      "note": "拦截型"
+    },
+    {
+      "id": "DEF-05",
+      "name": "装填区出口堵截",
+      "mirror": true,
+      "anchors": [],
+      "coverage": "装填区外",
+      "target_loop": "出发即被堵",
+      "note": "开局压制"
+    }
+  ],
+  "inferred": {
+    "auto": [
+      {
+        "id": "AUTO-01",
+        "park": true,
+        "seam": false,
+        "areas": []
+      },
+      {
+        "id": "AUTO-02",
+        "park": true,
+        "seam": true,
+        "areas": []
+      },
+      {
+        "id": "AUTO-03",
+        "park": true,
+        "seam": false,
+        "areas": []
+      },
+      {
+        "id": "AUTO-04",
+        "park": true,
+        "seam": false,
+        "areas": []
+      },
+      {
+        "id": "AUTO-05",
+        "park": false,
+        "seam": false,
+        "areas": []
+      },
+      {
+        "id": "AUTO-06",
+        "park": false,
+        "seam": false,
+        "areas": []
+      },
+      {
+        "id": "AUTO-07",
+        "park": false,
+        "seam": false,
+        "areas": []
+      }
+    ],
+    "teleop": [
+      {
+        "id": "TELE-01",
+        "route": "side_path",
+        "cycles": null,
+        "areas": [],
+        "ball": "small"
+      },
+      {
+        "id": "TELE-02",
+        "route": "side_path",
+        "cycles": null,
+        "areas": [],
+        "ball": "large"
+      },
+      {
+        "id": "TELE-03",
+        "route": "side_path",
+        "cycles": null,
+        "areas": [],
+        "ball": "mixed"
+      },
+      {
+        "id": "TELE-04",
+        "route": "side_path",
+        "cycles": null,
+        "areas": [],
+        "ball": "mixed"
+      },
+      {
+        "id": "TELE-05",
+        "route": "side_path",
+        "cycles": null,
+        "areas": [],
+        "ball": "mixed"
+      },
+      {
+        "id": "TELE-06",
+        "route": "side_path",
+        "cycles": null,
+        "areas": [],
+        "ball": "mixed"
+      }
+    ],
+    "defense": [
+      {
+        "id": "DEF-01",
+        "rating": null,
+        "dist": null
+      },
+      {
+        "id": "DEF-02",
+        "rating": null,
+        "dist": null
+      },
+      {
+        "id": "DEF-03",
+        "rating": null,
+        "dist": null
+      },
+      {
+        "id": "DEF-04",
+        "rating": null,
+        "dist": null
+      },
+      {
+        "id": "DEF-05",
+        "rating": null,
+        "dist": null
+      }
+    ]
+  }
+}

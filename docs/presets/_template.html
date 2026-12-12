@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>预设填写器 · BIOBUZZ</title>
+<style>
+  :root { --ink:#1f2328; --muted:#57606a; --line:#d0d7de; --bg:#f6f8fa; --card:#fff; --accent:#0969da; --warn:#9a6700; --ok:#1a7f37; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif; color:var(--ink); background:var(--bg); }
+  header { padding:14px 16px; background:var(--card); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:10; }
+  h1 { font-size:18px; margin:0 0 4px; }
+  .sub { margin:0 0 8px; color:var(--muted); font-size:13px; }
+  .actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  button, .file-btn { font:inherit; padding:7px 12px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--ink); cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.danger { color:#cf222e; }
+  .hint { color:var(--muted); font-size:12px; }
+  nav { display:flex; gap:6px; padding:10px 16px; overflow-x:auto; background:var(--card); border-bottom:1px solid var(--line); position:sticky; top:96px; z-index:9; }
+  nav button { white-space:nowrap; }
+  nav button.active { background:var(--accent); border-color:var(--accent); color:#fff; }
+  main { padding:14px 16px 60px; max-width:1100px; }
+  section { display:none; }
+  section.active { display:block; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; margin:0 0 14px; }
+  .card h3 { margin:0 0 6px; font-size:15px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  .row > label { display:flex; gap:6px; align-items:center; font-size:13px; color:var(--muted); }
+  input[type=text], input[type=number], select, textarea { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:7px; background:#fff; color:var(--ink); }
+  input[type=text] { min-width:130px; }
+  input[type=number] { width:78px; }
+  textarea { width:100%; min-height:220px; font-family:ui-monospace,Consolas,monospace; font-size:12px; }
+  .layout { display:grid; grid-template-columns: minmax(280px, 520px) 1fr; gap:16px; align-items:start; }
+  @media (max-width: 860px) { .layout { grid-template-columns:1fr; } }
+  canvas { width:100%; aspect-ratio:1/1; border-radius:10px; border:1px solid var(--line); touch-action:none; display:block; }
+  .toolbtns { display:flex; gap:8px; margin-bottom:8px; flex-wrap:wrap; }
+  .infer { margin-top:8px; padding:8px 10px; border-radius:8px; background:#fef9ec; border:1px solid #ecd9a3; font-size:13px; }
+  .infer b { color:var(--warn); }
+  .zone-table td, .zone-table th { padding:4px 6px; font-size:13px; text-align:left; }
+  .zone-table input[type=number] { width:70px; }
+  .muted { color:var(--muted); font-size:12px; }
+  .warnlist { color:#cf222e; font-size:13px; margin:6px 0 0; padding-left:18px; }
+  .oklist { color:var(--ok); font-size:13px; margin:6px 0 0; padding-left:18px; }
+  .seamflag { display:inline-block; padding:1px 8px; border-radius:99px; background:#ddf4ff; color:#0a3069; font-size:12px; }
+  #selftest { display:none; white-space:pre-wrap; background:#0d1117; color:#7ee787; padding:10px; border-radius:8px; font-size:12px; }
+  .preset-title { font-weight:600; }
+  .tag { font-size:11px; padding:1px 7px; border-radius:99px; background:#eef1f4; color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>预设填写器 · BIOBUZZ 2026-27</h1>
+  <p class="sub">只填<b>红方</b>，蓝方自动镜像（x′ = 100 − x）。点图加点、拖点微调；填完点「导出 JSON」发回。草稿自动存在本机浏览器。</p>
+  <div class="actions">
+    <button class="primary" id="btn-export">导出 JSON</button>
+    <button id="btn-copy">复制 JSON</button>
+    <label class="file-btn">导入 JSON<input type="file" id="file-import" accept="application/json,.json" hidden></label>
+    <button class="danger" id="btn-reset">清空草稿</button>
+    <span class="hint" id="save-state"></span>
+  </div>
+</header>
+<nav id="tabs">
+  <button data-tab="zones" class="active">① 区域校准</button>
+  <button data-tab="auto">② 自动路径</button>
+  <button data-tab="teleop">③ 手动循环</button>
+  <button data-tab="defense">④ 防守锚点</button>
+  <button data-tab="export">⑤ 导出</button>
+</nav>
+<main>
+  <section id="panel-zones" class="active">
+    <div class="card">
+      <h3>区域校准 <span class="tag">红方，蓝方自动镜像</span></h3>
+      <p class="muted" style="margin:0 0 10px">对照场地/场地图粗调下面 7 个红色区域的边框（0–100 百分比）。停泊区和 HIVE 默认值已按场地图估过；<b>花区/蜜区默认未标</b>，需要时才填。</p>
+      <div class="layout">
+        <div>
+          <canvas id="zone-canvas" width="620" height="620"></canvas>
+        </div>
+        <div>
+          <table class="zone-table" id="zone-rows"></table>
+          <p class="muted">坐标：x 左→右 0–100，y 上→下 0–100。花区/蜜区未标时，热区推断会跳过这两项。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="panel-auto">
+    <div class="card">
+      <h3>自动路径预设 <span class="tag">auto_paths · 每条 ≤20 点</span></h3>
+      <p class="muted" style="margin:0">点一下图里加一个点，按「出发点 → 关键拐点 → 终点」的顺序。勾选“镜像”的预设会自动生成蓝方版本（只用于预览，导出仍是一条）。</p>
+    </div>
+    <div id="auto-list"></div>
+  </section>
+
+  <section id="panel-teleop">
+    <div class="card">
+      <h3>手动循环预设 <span class="tag">teleop_paths · 一圈 ≤5 点</span></h3>
+      <p class="muted" style="margin:0">只画<b>一圈</b>（拿球 → 投/翻 → 回来）。单圈秒数决定自动估的循环数与得分，尽量填。</p>
+    </div>
+    <div id="teleop-list"></div>
+  </section>
+
+  <section id="panel-defense">
+    <div class="card">
+      <h3>防守锚点预设 <span class="tag">defense_points · 每个 ≤3 点</span></h3>
+      <p class="muted" style="margin:0">记“<b>对方</b>常在哪防守”。锚点越靠近 HIVE，默认防守强度越高（1–5，可改）。</p>
+    </div>
+    <div id="defense-list"></div>
+  </section>
+
+  <section id="panel-export">
+    <div class="card">
+      <h3>导出</h3>
+      <div class="row">
+        <label>填写人 <input type="text" id="filled-by" placeholder="队员名/网名"></label>
+        <label>备注 <input type="text" id="filled-note" placeholder="可选，比如 12/13 训练赛校准"></label>
+        <button class="primary" id="btn-export2">导出 JSON 文件</button>
+        <button id="btn-copy2">复制 JSON</button>
+      </div>
+      <div id="export-warnings"></div>
+      <p class="muted">导出内容含 schema、镜像开关、区域校准、三类预设与推断建议；我们直接读这个 JSON 落库。</p>
+      <textarea id="export-json" readonly></textarea>
+      <p class="muted">本地草稿键：<code>scouting-preset-filler-v1</code>。换电脑前先导出。</p>
+      <div id="selftest"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+'use strict';
+const FIELD_IMAGE = "__FIELD_IMAGE__";
+const STORE_KEY = 'scouting-preset-filler-v1';
+const SEAM = { key:'seam', name:'中缝（穿篮窄缝）', color:'#f9a825', x1:25, y1:46, x2:75, y2:54 };
+const ZONES = [
+  { key:'park_1', name:'红方停车区①', color:'#e5484d', x1:0,  y1:16, x2:11, y2:36 },
+  { key:'park_2', name:'红方停车区②', color:'#e5484d', x1:0,  y1:90, x2:11, y2:100 },
+  { key:'hive_up', name:'红方 HIVE（上）', color:'#8b949e', x1:33, y1:36, x2:49, y2:48 },
+  { key:'hive_low', name:'红方 HIVE（下）', color:'#8b949e', x1:33, y1:53, x2:49, y2:70 },
+  { key:'flower', name:'花区（小球）', color:'#bf3989', x1:0, y1:0, x2:0, y2:0, calibrated:false },
+  { key:'nectar', name:'蜜区（大球）', color:'#8250df', x1:0, y1:0, x2:0, y2:0, calibrated:false },
+  SEAM
+];
+const ZONE_LIST = ZONES;
+
+const AUTO_DEFS = [
+  { id:'AUTO-01', name:'红方·花区快线', note:'最快一圈，先拿花区' },
+  { id:'AUTO-02', name:'红方·蜜区重线', note:'大球路线' },
+  { id:'AUTO-03', name:'红方·花蜜双采', note:'两区都打，看时间' },
+  { id:'AUTO-04', name:'红方·抢开球', note:'开局先抢 HIVE' },
+  { id:'AUTO-05', name:'红方·只停泊', note:'对照组：不采不投' },
+  { id:'AUTO-06', name:'红方·自定义 A', note:'' },
+  { id:'AUTO-07', name:'红方·自定义 B', note:'' }
+];
+const TELE_DEFS = [
+  { id:'TELE-01', name:'红·花区小循环', ball_type:'small', note:'下花区 → 红 HIVE → 回' },
+  { id:'TELE-02', name:'红·蜜区大循环', ball_type:'large', note:'上蜜区 → 红 HIVE → 回' },
+  { id:'TELE-03', name:'红·穿中缝双区', ball_type:'mixed', note:'穿 HIVE 中间窄缝' },
+  { id:'TELE-04', name:'红·单边来回', ball_type:'mixed', note:'不穿中缝' },
+  { id:'TELE-05', name:'红·自定义 A', ball_type:'mixed', note:'' },
+  { id:'TELE-06', name:'红·自定义 B', ball_type:'mixed', note:'' }
+];
+const DEF_DEFS = [
+  { id:'DEF-01', name:'封红 HIVE 出球口', coverage:'红 HIVE 前', target_loop:'红方得分循环', note:'最硬' },
+  { id:'DEF-02', name:'卡花区入口', coverage:'花区入口', target_loop:'花区小循环', note:'' },
+  { id:'DEF-03', name:'卡蜜区出口', coverage:'蜜区出口', target_loop:'蜜区大循环', note:'' },
+  { id:'DEF-04', name:'中缝切断', coverage:'中缝', target_loop:'穿中双区', note:'拦截型' },
+  { id:'DEF-05', name:'装填区出口堵截', coverage:'装填区外', target_loop:'出发即被堵', note:'开局压制' }
+];
+
+const state = {
+  filled_by: '', note: '',
+  zones: JSON.parse(JSON.stringify(ZONES)),
+  auto: AUTO_DEFS.map(d => ({ ...d, type:'auto', points:[], start_zone:'红装填区', end_zone:'红PARK', typical_shots:'', park_auto:true, park:true, mirror:true })),
+  teleop: TELE_DEFS.map(d => ({ ...d, type:'teleop', points:[], loop_seconds:'', score_per_loop:'', mirror:true })),
+  defense: DEF_DEFS.map(d => ({ ...d, type:'defense', anchors:[], mirror:true }))
+};
+let activeTab = 'zones';
+let draftTimer = null;
+
+/* ---------- 基础工具 ---------- */
+const clamp = (v,a,b) => Math.min(b, Math.max(a, v));
+const $ = (sel, root=document) => root.querySelector(sel);
+const pointInRect = (p, r) => p[0] >= r.x1 && p[0] <= r.x2 && p[1] >= r.y1 && p[1] <= r.y2;
+function segSeg(p1,p2,p3,p4){
+  const d = (p2[0]-p1[0])*(p4[1]-p3[1]) - (p2[1]-p1[1])*(p4[0]-p3[0]);
+  if (Math.abs(d) < 1e-9) return false;
+  const t = ((p3[0]-p1[0])*(p4[1]-p3[1]) - (p3[1]-p1[1])*(p4[0]-p3[0])) / d;
+  const u = ((p3[0]-p1[0])*(p2[1]-p1[1]) - (p3[1]-p1[1])*(p2[0]-p1[0])) / d;
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1;
+}
+function segRect(p, q, r){
+  if (pointInRect(p, r) || pointInRect(q, r)) return true;
+  const c = [[r.x1,r.y1],[r.x2,r.y1],[r.x2,r.y2],[r.x1,r.y2]];
+  for (let i=0;i<4;i++) if (segSeg(p,q,c[i],c[(i+1)%4])) return true;
+  return false;
+}
+function pathCrosses(points, r){
+  for (let i=0;i+1<points.length;i++) if (segRect(points[i], points[i+1], r)) return true;
+  return false;
+}
+function mirrorPoints(points){ return points.map(p => [100 - p[0], p[1]]); }
+function findZone(key){ return state.zones.find(z => z.key === key); }
+function zoneShapeOK(z){ return z.x2 > z.x1 + 0.5 && z.y2 > z.y1 + 0.5; }
+function rectCenter(r){ return [(r.x1+r.x2)/2, (r.y1+r.y2)/2]; }
+function distToRect(p, r){
+  const dx = Math.max(r.x1 - p[0], 0, p[0] - r.x2);
+  const dy = Math.max(r.y1 - p[1], 0, p[1] - r.y2);
+  return Math.hypot(dx, dy);
+}
+const BALL_LABEL = { small:'小（花区）', large:'大（蜜区）', mixed:'混' };
+
+/* ---------- 绘制 ---------- */
+const fieldImg = new Image();
+fieldImg.src = FIELD_IMAGE;
+let fieldReady = false;
+fieldImg.onload = () => { fieldReady = true; redrawAll(); };
+
+function drawZones(ctx, S, withLabels){
+  state.zones.forEach(z => {
+    if (!zoneShapeOK(z)) return;
+    if (z.key === 'flower' || z.key === 'nectar') {
+      if (!z.calibrated) return;
+    }
+    ctx.save();
+    ctx.globalAlpha = 0.16; ctx.fillStyle = z.color;
+    ctx.fillRect(z.x1/100*S, z.y1/100*S, (z.x2-z.x1)/100*S, (z.y2-z.y1)/100*S);
+    ctx.globalAlpha = 0.55; ctx.strokeStyle = z.color; ctx.lineWidth = 1.5;
+    ctx.strokeRect(z.x1/100*S, z.y1/100*S, (z.x2-z.x1)/100*S, (z.y2-z.y1)/100*S);
+    if (withLabels) {
+      ctx.globalAlpha = 0.95; ctx.fillStyle = z.color;
+      ctx.font = '600 12px -apple-system, "Microsoft YaHei", sans-serif';
+      ctx.fillText(z.name, z.x1/100*S + 3, z.y1/100*S + 14);
+    }
+    ctx.restore();
+  });
+}
+function drawPolyline(ctx, S, points, color, dashed, showOrder){
+  if (!points.length) return;
+  ctx.save();
+  ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.setLineDash(dashed ? [6,5] : []);
+  ctx.globalAlpha = dashed ? 0.55 : 0.9;
+  ctx.beginPath();
+  points.forEach((p,i) => { const x=p[0]/100*S, y=p[1]/100*S; i ? ctx.lineTo(x,y) : ctx.moveTo(x,y); });
+  ctx.stroke();
+  ctx.setLineDash([]);
+  points.forEach((p,i) => {
+    const x=p[0]/100*S, y=p[1]/100*S;
+    ctx.beginPath(); ctx.arc(x,y,8,0,Math.PI*2); ctx.fillStyle='#fff'; ctx.fill();
+    ctx.lineWidth=2; ctx.strokeStyle=color; ctx.stroke();
+    if (showOrder) { ctx.fillStyle=color; ctx.font='700 10px sans-serif'; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText(String(i+1), x, y+0.5); }
+  });
+  ctx.restore();
+}
+
+/* ---------- 画布交互（通用） ---------- */
+function attachCanvas(canvas, opts){
+  let drag = -1;
+  const toPct = (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const x = (e.clientX - rect.left) / rect.width * 100;
+    const y = (e.clientY - rect.top) / rect.height * 100;
+    return [clamp(Math.round(x),0,100), clamp(Math.round(y),0,100)];
+  };
+  const findNear = (p) => {
+    let best = -1, bestD = 6; // 百分比距离
+    (opts.getPoints() || []).forEach((q,i) => {
+      const d = Math.hypot(q[0]-p[0], q[1]-p[1]);
+      if (d < bestD) { bestD = d; best = i; }
+    });
+    return best;
+  };
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    canvas.setPointerCapture(e.pointerId);
+    const p = toPct(e);
+    const idx = findNear(p);
+    if (idx >= 0) { drag = idx; opts.onSelect && opts.onSelect(idx); }
+    else {
+      const pts = opts.getPoints();
+      if (pts.length >= opts.maxPoints) { opts.onLimit && opts.onLimit(); return; }
+      const next = pts.concat([p]);
+      opts.setPoints(next);
+      drag = next.length - 1;
+    }
+    if (opts.onChange) opts.onChange();
+    e.preventDefault();
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (drag < 0) return;
+    const p = toPct(e);
+    const pts = opts.getPoints().slice();
+    pts[drag] = p;
+    opts.setPoints(pts);
+    if (opts.onChange) opts.onChange();
+    e.preventDefault();
+  });
+  const end = (e) => { if (drag >= 0) { drag = -1; if (opts.onChange) opts.onChange(); } };
+  canvas.addEventListener('pointerup', end);
+  canvas.addEventListener('pointercancel', end);
+  canvas.addEventListener('pointerleave', end);
+}
+
+/* ---------- 推断 ---------- */
+function inferAuto(p){
+  const pts = p.points;
+  const parks = state.zones.filter(z => (z.key === 'park_1' || z.key === 'park_2') && zoneShapeOK(z));
+  const end = pts[pts.length-1];
+  const parkEnd = !!(end && parks.some(r => pointInRect(end, r)));
+  const seamHit = pathCrosses(pts, findZone('seam'));
+  const zonesHit = [];
+  ['flower','nectar'].forEach(k => {
+    const z = findZone(k);
+    if (z && z.calibrated && zoneShapeOK(z) && pts.some(q => pointInRect(q, z))) zonesHit.push(k);
+  });
+  return { park: parkEnd, seam: seamHit, areas: zonesHit };
+}
+function teleopCycles(secs){
+  const s = Number(secs);
+  if (!s || s <= 0) return null;
+  return clamp(Math.floor(150 / s), 0, 20);
+}
+function inferTeleop(p){
+  const seamHit = pathCrosses(p.points, findZone('seam'));
+  const route = p.points.length >= 2 && seamHit ? 'through_hive' : 'side_path';
+  const areas = [];
+  ['flower','nectar'].forEach(k => {
+    const z = findZone(k);
+    if (z && z.calibrated && zoneShapeOK(z) && p.points.some(q => pointInRect(q, z))) areas.push(k);
+  });
+  return { route, cycles: teleopCycles(p.loop_seconds), areas,
+           ball: p.ball_type || (areas.includes('flower') && areas.includes('nectar') ? 'mixed' : areas.includes('flower') ? 'small' : areas.includes('nectar') ? 'large' : '') };
+}
+function hiveDist(anchors){
+  const hives = state.zones.filter(z => (z.key === 'hive_up' || z.key === 'hive_low') && zoneShapeOK(z));
+  if (!anchors.length || !hives.length) return null;
+  let best = Infinity;
+  anchors.forEach(a => hives.forEach(h => { best = Math.min(best, distToRect(a, h)); }));
+  return best;
+}
+function inferDefense(p){
+  const d = hiveDist(p.anchors);
+  if (d === null) return { rating: null, dist: null };
+  const rating = d < 10 ? 5 : d < 18 ? 4 : d < 28 ? 3 : d < 40 ? 2 : 1;
+  return { rating, dist: Math.round(d) };
+}
+
+/* ---------- 存档 ---------- */
+function save(){
+  $('#save-state').textContent = '草稿已保存 ' + new Date().toLocaleTimeString();
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(() => {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(exportPayload(true))); } catch (err) { /* 隐私模式忽略 */ }
+  }, 150);
+}
+function load(){
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (!raw) return false;
+    const data = JSON.parse(raw);
+    hydrate(data);
+    return true;
+  } catch (err) { return false; }
+}
+function hydrate(data){
+  if (!data) return;
+  if (data.filled_by !== undefined) state.filled_by = String(data.filled_by || '');
+  if (data.note !== undefined) state.note = String(data.note || '');
+  if (Array.isArray(data.zones)) {
+    const map = new Map(state.zones.map(z => [z.key, z]));
+    data.zones.forEach(z => {
+      if (!map.has(z.key)) return;
+      const t = map.get(z.key);
+      ['x1','y1','x2','y2'].forEach(k => { if (Number.isFinite(Number(z[k]))) t[k] = Number(z[k]); });
+      if (z.key === 'flower' || z.key === 'nectar') t.calibrated = !!z.calibrated || (zoneShapeOK(t));
+    });
+  }
+  ['auto','teleop','defense'].forEach(kind => {
+    if (!Array.isArray(data[kind])) return;
+    data[kind].forEach(item => {
+      const t = state[kind].find(x => x.id === item.id);
+      if (!t) return;
+      if (item.name) t.name = String(item.name);
+      if (typeof item.note === 'string') t.note = item.note;
+      if (typeof item.mirror === 'boolean') t.mirror = item.mirror;
+      if (kind === 'auto') {
+        if (Array.isArray(item.points)) t.points = item.points.slice(0,20).map(normPair).filter(Boolean);
+        if (item.start_zone) t.start_zone = item.start_zone;
+        if (item.end_zone) t.end_zone = item.end_zone;
+        if (item.typical_shots !== undefined) t.typical_shots = String(item.typical_shots);
+        if (typeof item.park === 'boolean') { t.park = item.park; t.park_auto = false; }
+      } else if (kind === 'teleop') {
+        if (Array.isArray(item.points)) t.points = item.points.slice(0,5).map(normPair).filter(Boolean);
+        if (item.loop_seconds !== undefined) t.loop_seconds = String(item.loop_seconds);
+        if (item.score_per_loop !== undefined) t.score_per_loop = String(item.score_per_loop);
+        if (item.ball_type) t.ball_type = item.ball_type;
+      } else {
+        if (Array.isArray(item.anchors)) t.anchors = item.anchors.slice(0,3).map(normPair).filter(Boolean);
+        if (item.coverage !== undefined) t.coverage = String(item.coverage);
+        if (item.target_loop !== undefined) t.target_loop = String(item.target_loop);
+      }
+    });
+  });
+}
+function normPair(p){
+  if (!Array.isArray(p) || p.length < 2) return null;
+  const x = Number(p[0]), y = Number(p[1]);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  return [clamp(Math.round(x),0,100), clamp(Math.round(y),0,100)];
+}
+
+/* ---------- 导出 ---------- */
+function exportPayload(forDraft){
+  const zones = state.zones.map(z => ({
+    key: z.key, name: z.name, x1:z.x1, y1:z.y1, x2:z.x2, y2:z.y2,
+    calibrated: (z.key === 'flower' || z.key === 'nectar') ? !!z.calibrated : true
+  }));
+  const payload = {
+    schema: 'scouting.presets/v1',
+    source: 'docs/presets/预设填写器.html',
+    filled_by: state.filled_by || '',
+    note: state.note || '',
+    filled_at: new Date().toISOString(),
+    mirror: { enabled: true, axis: 'vertical_center', formula: "x' = 100 - x" },
+    zones: { red: zones },
+    auto: state.auto.map(p => ({
+      id: p.id, name: p.name, mirror: !!p.mirror, points: p.points.slice(),
+      start_zone: p.start_zone, end_zone: p.end_zone,
+      typical_shots: p.typical_shots === '' ? null : Number(p.typical_shots),
+      park: p.park_auto ? inferAuto(p).park : !!p.park,
+      note: p.note
+    })),
+    teleop: state.teleop.map(p => ({
+      id: p.id, name: p.name, mirror: !!p.mirror, points: p.points.slice(),
+      loop_seconds: p.loop_seconds === '' ? null : Number(p.loop_seconds),
+      score_per_loop: p.score_per_loop === '' ? null : Number(p.score_per_loop),
+      ball_type: p.ball_type, note: p.note
+    })),
+    defense: state.defense.map(p => ({
+      id: p.id, name: p.name, mirror: !!p.mirror, anchors: p.anchors.slice(),
+      coverage: p.coverage, target_loop: p.target_loop, note: p.note
+    }))
+  };
+  if (!forDraft) payload.inferred = collectInferred();
+  return payload;
+}
+function collectInferred(){
+  const auto = state.auto.map(p => ({ id:p.id, ...inferAuto(p) }));
+  const teleop = state.teleop.map(p => ({ id:p.id, ...inferTeleop(p) }));
+  const defense = state.defense.map(p => ({ id:p.id, ...inferDefense(p) }));
+  return { auto, teleop, defense };
+}
+function validateState(){
+  const errors = [], warns = [];
+  state.zones.forEach(z => {
+    if ((z.key === 'flower' || z.key === 'nectar') && !z.calibrated) return;
+    if (!zoneShapeOK(z)) warns.push(`区域「${z.name}」还没标（宽高为 0）`);
+  });
+  state.auto.forEach(p => {
+    if (p.points.length < 2) warns.push(`${p.id} 自动路径少于 2 个点`);
+    if (p.points.length > 20) errors.push(`${p.id} 自动路径超过 20 个点`);
+  });
+  state.teleop.forEach(p => {
+    if (p.points.length && p.points.length < 2) warns.push(`${p.id} 循环少于 2 个点`);
+    if (p.points.length > 5) errors.push(`${p.id} 循环超过 5 个点`);
+    if (p.points.length >= 2 && !(Number(p.loop_seconds) > 0)) warns.push(`${p.id} 没填单圈秒数，循环数无法估算`);
+  });
+  state.defense.forEach(p => {
+    if (!p.anchors.length) warns.push(`${p.id} 还没点锚点`);
+    if (p.anchors.length > 3) errors.push(`${p.id} 锚点超过 3 个`);
+  });
+  return { errors, warns };
+}
+function downloadJSON(){
+  const payload = exportPayload(false);
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type:'application/json' });
+  const a = document.createElement('a');
+  const d = new Date();
+  const pad = n => String(n).padStart(2,'0');
+  a.href = URL.createObjectURL(blob);
+  a.download = `presets-${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+async function copyJSON(){
+  const text = JSON.stringify(exportPayload(false), null, 2);
+  try {
+    await navigator.clipboard.writeText(text);
+    $('#save-state').textContent = 'JSON 已复制到剪贴板';
+  } catch (err) {
+    const ta = $('#export-json'); ta.focus(); ta.select();
+    try { document.execCommand('copy'); $('#save-state').textContent = 'JSON 已复制'; }
+    catch (e2) { alert('复制失败，请手动全选导出框里的 JSON'); }
+  }
+}
+
+/* ---------- 渲染：区域校准 ---------- */
+function renderZoneRows(){
+  const box = $('#zone-rows');
+  box.innerHTML = '<tr><th>区域</th><th>x1</th><th>y1</th><th>x2</th><th>y2</th><th>已标</th></tr>' +
+    state.zones.map(z => `<tr>
+      <td><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${z.color};margin-right:6px"></span>${z.name}</td>
+      ${['x1','y1','x2','y2'].map(k => `<td><input type="number" min="0" max="100" step="1" data-zk="${z.key}" data-zkk="${k}" value="${z[k]}"></td>`).join('')}
+      <td>${(z.key==='flower'||z.key==='nectar') ? `<input type="checkbox" data-zcal="${z.key}" ${z.calibrated?'checked':''}>` : '—'}</td>
+    </tr>`).join('');
+  box.querySelectorAll('input[data-zk]').forEach(inp => {
+    inp.addEventListener('change', () => {
+      const z = state.zones.find(x => x.key === inp.dataset.zk);
+      if (!z) return;
+      z[inp.dataset.zkk] = clamp(Math.round(Number(inp.value) || 0), 0, 100);
+      drawZoneCanvas(); redrawAll(); save();
+      if (z.key === 'flower' || z.key === 'nectar') z.calibrated = zoneShapeOK(z);
+    });
+  });
+  box.querySelectorAll('input[data-zcal]').forEach(inp => {
+    inp.addEventListener('change', () => {
+      const z = state.zones.find(x => x.key === inp.dataset.zcal);
+      if (z) { z.calibrated = inp.checked; drawZoneCanvas(); redrawAll(); save(); }
+    });
+  });
+}
+function drawZoneCanvas(){
+  const canvas = $('#zone-canvas');
+  const S = canvas.width;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0,0,S,S);
+  if (fieldReady) ctx.drawImage(fieldImg, 0, 0, S, S);
+  else drawGrid(ctx, S);
+  drawZones(ctx, S, true);
+  // 镜像预览：蓝方 = 红方镜像，虚线
+  state.zones.forEach(z => {
+    if (!zoneShapeOK(z)) return;
+    if ((z.key === 'flower' || z.key === 'nectar') && !z.calibrated) return;
+    ctx.save();
+    ctx.strokeStyle = z.color; ctx.globalAlpha = 0.35; ctx.setLineDash([5,4]); ctx.lineWidth = 1.2;
+    ctx.strokeRect((100 - z.x2)/100*S, z.y1/100*S, (z.x2 - z.x1)/100*S, (z.y2 - z.y1)/100*S);
+    ctx.restore();
+  });
+}
+function drawGrid(ctx, S){
+  ctx.strokeStyle = '#d0d7de'; ctx.lineWidth = 1;
+  for (let i=1;i<10;i++) {
+    ctx.beginPath(); ctx.moveTo(i/10*S,0); ctx.lineTo(i/10*S,S); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0,i/10*S); ctx.lineTo(S,i/10*S); ctx.stroke();
+  }
+}
+
+/* ---------- 渲染：预设卡片 ---------- */
+function presetCard(kind, p, index){
+  const id = `${kind}-${index}`;
+  const maxPoints = kind === 'auto' ? 20 : kind === 'teleop' ? 5 : 3;
+  const listKey = kind === 'defense' ? 'anchors' : 'points';
+  const wrap = document.createElement('div');
+  wrap.className = 'card';
+  const meta = kind === 'auto'
+    ? `<label>起点区 <select data-f="start_zone">${zoneOptions(p.start_zone)}</select></label>
+       <label>终点区 <select data-f="end_zone">${zoneOptions(p.end_zone)}</select></label>
+       <label>典型发射次数 <input type="number" min="0" max="30" step="1" data-f="typical_shots" value="${p.typical_shots}"></label>
+       <label><input type="checkbox" data-f="park_auto" ${p.park_auto?'checked':''}> 停泊自动推断</label>
+       <label><input type="checkbox" data-f="park" ${p.park?'checked':''} ${p.park_auto?'disabled':''}> 停泊</label>`
+    : kind === 'teleop'
+    ? `<label>单圈秒数 <input type="number" min="1" max="120" step="1" data-f="loop_seconds" value="${p.loop_seconds}" placeholder="18"></label>
+       <label>预计得分/圈 <input type="number" min="0" max="200" step="1" data-f="score_per_loop" value="${p.score_per_loop}"></label>
+       <label>球种 <select data-f="ball_type">${ballOptions(p.ball_type)}</select></label>`
+    : `<label>覆盖区域 <input type="text" data-f="coverage" value="${escapeAttr(p.coverage)}"></label>
+       <label>想封的循环 <input type="text" data-f="target_loop" value="${escapeAttr(p.target_loop)}"></label>`;
+  wrap.innerHTML = `
+    <h3>
+      <span class="preset-title">${p.id}</span>
+      <input type="text" data-f="name" value="${escapeAttr(p.name)}" style="min-width:170px">
+      <label><input type="checkbox" data-f="mirror" ${p.mirror?'checked':''}> 镜像蓝方</label>
+      <button data-act="undo" class="hint">撤销</button>
+      <button data-act="clear" class="hint danger">清空</button>
+    </h3>
+    <div class="layout">
+      <div><canvas id="${id}-canvas" width="620" height="620"></canvas></div>
+      <div>
+        <div class="row">${meta}</div>
+        <label style="display:block;margin-top:8px">备注 <input type="text" data-f="note" value="${escapeAttr(p.note)}" style="width:100%"></label>
+        <div class="infer" id="${id}-infer"></div>
+      </div>
+    </div>`;
+  const canvas = wrap.querySelector('canvas');
+  drawPresetCanvas(canvas, p, listKey);
+  attachCanvas(canvas, {
+    maxPoints,
+    getPoints: () => p[listKey],
+    setPoints: (pts) => { p[listKey] = pts; },
+    onChange: () => { drawPresetCanvas(canvas, p, listKey); updateInfer(kind, p, wrap); save(); },
+    onLimit: () => { $('#save-state').textContent = `最多 ${maxPoints} 个点`; },
+    onSelect: () => {}
+  });
+  wrap.querySelectorAll('[data-f]').forEach(inp => {
+    const handler = () => {
+      const f = inp.dataset.f;
+      if (inp.type === 'checkbox') p[f] = inp.checked;
+      else p[f] = inp.value;
+      if (f === 'park_auto') { const pb = wrap.querySelector('[data-f="park"]'); if (pb) pb.disabled = p.park_auto; }
+      if (f === 'name') { save(); return; }
+      drawPresetCanvas(canvas, p, listKey);
+      updateInfer(kind, p, wrap);
+      save();
+    };
+    inp.addEventListener('change', handler);
+    if (inp.type === 'text') inp.addEventListener('input', () => { if (inp.dataset.f === 'name' || inp.dataset.f === 'note') save(); });
+  });
+  wrap.querySelector('[data-act="undo"]').addEventListener('click', () => { p[listKey].pop(); drawPresetCanvas(canvas, p, listKey); updateInfer(kind, p, wrap); save(); });
+  wrap.querySelector('[data-act="clear"]').addEventListener('click', () => { p[listKey] = []; drawPresetCanvas(canvas, p, listKey); updateInfer(kind, p, wrap); save(); });
+  updateInfer(kind, p, wrap);
+  return wrap;
+}
+function zoneOptions(cur){
+  const opts = ['红装填区','红PARK','花区','蜜区','中缝','其他'];
+  return opts.map(o => `<option ${o === cur ? 'selected' : ''}>${o}</option>`).join('');
+}
+function ballOptions(cur){
+  return [['small','小（花区）'],['large','大（蜜区）'],['mixed','混']].map(([k,v]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${v}</option>`).join('');
+}
+function escapeAttr(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;'); }
+function drawPresetCanvas(canvas, p, listKey){
+  const S = canvas.width;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0,0,S,S);
+  if (fieldReady) ctx.drawImage(fieldImg, 0, 0, S, S); else drawGrid(ctx, S);
+  ctx.save(); ctx.globalAlpha = 0.35; drawZones(ctx, S, false); ctx.restore();
+  const pts = p[listKey] || [];
+  drawPolyline(ctx, S, pts, '#0969da', false, true);
+  if (p.mirror && pts.length) {
+    drawPolyline(ctx, S, mirrorPoints(pts), '#8250df', true, false);
+  }
+}
+function updateInfer(kind, p, wrap){
+  const box = wrap.querySelector('.infer');
+  if (!box) return;
+  if (kind === 'auto') {
+    const inf = inferAuto(p);
+    const park = p.park_auto ? inf.park : !!p.park;
+    box.innerHTML = `推断：停泊 <b>${park ? '能停' : '看不到停泊'}</b> · 穿中缝 ${inf.seam ? '是' : '否'}` +
+      (inf.areas.length ? ` · 经过 ${inf.areas.map(k => k === 'flower' ? '花区' : '蜜区').join('、')}` : '');
+  } else if (kind === 'teleop') {
+    const inf = inferTeleop(p);
+    box.innerHTML = `推断：主循环 <b>${inf.route === 'through_hive' ? '穿中缝' : '走旁'}</b>` +
+      ` · 循环数 ≈ <b>${inf.cycles === null ? '未填秒数' : inf.cycles}</b>` +
+      (inf.areas.length ? ` · 采集 ${inf.areas.map(k => k === 'flower' ? '花区' : '蜜区').join('、')}` : '');
+  } else {
+    const inf = inferDefense(p);
+    box.innerHTML = `推断：离最近 HIVE <b>${inf.dist === null ? '待点锚点' : inf.dist + '%'}</b> · 建议防守强度 <b>${inf.rating === null ? '—' : inf.rating}</b>（1–5，可改）`;
+  }
+}
+
+/* ---------- 页面初始化 ---------- */
+function renderPresets(){
+  $('#auto-list').innerHTML = ''; $('#teleop-list').innerHTML = ''; $('#defense-list').innerHTML = '';
+  state.auto.forEach((p,i) => $('#auto-list').appendChild(presetCard('auto', p, i)));
+  state.teleop.forEach((p,i) => $('#teleop-list').appendChild(presetCard('teleop', p, i)));
+  state.defense.forEach((p,i) => $('#defense-list').appendChild(presetCard('defense', p, i)));
+}
+function redrawAll(){
+  drawZoneCanvas();
+  [['auto','auto-list'],['teleop','teleop-list'],['defense','defense-list']].forEach(([kind, listId]) => {
+    const items = state[kind];
+    [...document.querySelectorAll(`#${listId} canvas`)].forEach((c, i) => {
+      const p = items[i]; if (!p) return;
+      drawPresetCanvas(c, p, kind === 'defense' ? 'anchors' : 'points');
+      const wrap = c.closest('.card');
+      if (wrap) updateInfer(kind, p, wrap);
+    });
+  });
+}
+function switchTab(tab){
+  activeTab = tab;
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  document.querySelectorAll('main section').forEach(s => s.classList.toggle('active', s.id === 'panel-' + tab));
+  if (tab === 'zones') drawZoneCanvas();
+  if (tab === 'export') renderExport();
+}
+function renderExport(){
+  const v = validateState();
+  const warnBox = $('#export-warnings');
+  const errHTML = v.errors.length ? `<ul class="warnlist">${v.errors.map(e => `<li>${e}</li>`).join('')}</ul>` : '';
+  const warnHTML = v.warns.length ? `<ul class="warnlist">${v.warns.map(e => `<li>⚠ ${e}</li>`).join('')}</ul>` : '<ul class="oklist"><li>✅ 没有明显漏填</li></ul>';
+  warnBox.innerHTML = errHTML + warnHTML;
+  $('#export-json').value = JSON.stringify(exportPayload(false), null, 2);
+}
+
+/* ---------- 事件绑定 ---------- */
+document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
+$('#btn-export').addEventListener('click', downloadJSON);
+$('#btn-export2').addEventListener('click', downloadJSON);
+$('#btn-copy').addEventListener('click', copyJSON);
+$('#btn-copy2').addEventListener('click', copyJSON);
+$('#file-import').addEventListener('change', (e) => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const data = JSON.parse(String(reader.result));
+      hydrate(data);
+      renderZoneRows(); renderPresets(); renderExport(); save();
+      $('#save-state').textContent = '已导入 ' + file.name;
+      alert('导入成功，已合并到当前草稿。');
+    } catch (err) { alert('这不是有效的预设 JSON：' + err.message); }
+  };
+  reader.readAsText(file, 'utf-8');
+  e.target.value = '';
+});
+$('#btn-reset').addEventListener('click', () => {
+  if (!confirm('清空所有填写内容（不影响已导出的文件）？')) return;
+  localStorage.removeItem(STORE_KEY);
+  location.reload();
+});
+$('#filled-by').addEventListener('input', () => { state.filled_by = $('#filled-by').value; save(); });
+$('#filled-note').addEventListener('input', () => { state.note = $('#filled-note').value; save(); });
+window.addEventListener('beforeunload', () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(exportPayload(true))); } catch (err) {} });
+
+/* ---------- 自检（#selftest） ---------- */
+function selftest(){
+  const out = [];
+  const t = (name, cond) => out.push((cond ? 'PASS ' : 'FAIL ') + name);
+  t('镜像公式', JSON.stringify(mirrorPoints([[20,30]])) === JSON.stringify([[80,30]]));
+  t('停泊区判定', pointInRect([5,20], { x1:0, y1:16, x2:11, y2:36 }));
+  t('中缝穿越判定', pathCrosses([[30,50],[70,50]], findZone('seam')));
+  t('中缝不穿越', !pathCrosses([[80,20],[80,80]], findZone('seam')));
+  t('循环数 18s → 8', teleopCycles(18) === 8);
+  t('循环数 0s → null', teleopCycles(0) === null);
+  t('自动预设数量 7', state.auto.length === 7);
+  t('手动预设数量 6', state.teleop.length === 6);
+  t('防守预设数量 5', state.defense.length === 5);
+  const sample = { points:[[5,20],[30,45],[5,95]], start_zone:'红装填区', end_zone:'红PARK', typical_shots:'4', park_auto:true, park:true, mirror:true, name:'x', note:'' };
+  t('自动推断覆盖停泊', inferAuto(sample).park === true);
+  t('自动推断穿中缝', inferAuto(sample).seam === true);
+  const payload = exportPayload(false);
+  t('导出 schema', payload.schema === 'scouting.presets/v1');
+  t('导出含 7 区域', payload.zones.red.length === 7);
+  t('导出 auto[0].id', payload.auto[0].id === 'AUTO-01');
+  t('导出 inferred', Array.isArray(payload.inferred.auto) || typeof payload.inferred.auto === 'object');
+  t('JSON 可序列化', typeof JSON.stringify(payload) === 'string');
+  renderExport();
+  let domOK = false;
+  try { domOK = JSON.parse($('#export-json').value).schema === 'scouting.presets/v1'; } catch (err) { domOK = false; }
+  t('导出框可解析', domOK);
+  const d = validateState();
+  t('校验结构', Array.isArray(d.errors) && Array.isArray(d.warns));
+  const junk = hydrate({ auto:[{ id:'AUTO-01', points:[[10,10],[200,-5]], mirror:false }] });
+  t('导入裁剪越界点', state.auto[0].points[1][0] === 100 && state.auto[0].points[1][1] === 0);
+  document.getElementById('selftest').style.display = 'block';
+  document.getElementById('selftest').textContent = out.join('\n');
+  document.title = out.some(l => l.startsWith('FAIL')) ? 'SELFTEST FAIL ' + out.length : 'SELFTEST PASS ' + out.length;
+}
+
+/* ---------- 启动 ---------- */
+function demoFill(){
+  state.auto[0].points = [[5,20],[33,38],[40,50],[5,95]];
+  state.teleop[0].points = [[8,80],[28,58],[40,50]];
+  state.teleop[0].loop_seconds = '18';
+  state.teleop[0].score_per_loop = '30';
+  state.defense[0].anchors = [[38,42]];
+}
+(function boot(){
+  if (load()) { $('#save-state').textContent = '已恢复本地草稿'; }
+  const demoMatch = location.hash.match(/^#demo(?::(zones|auto|teleop|defense|export))?$/);
+  if (demoMatch) demoFill();
+  $('#filled-by').value = state.filled_by;
+  $('#filled-note').value = state.note;
+  renderZoneRows();
+  renderPresets();
+  const hashTab = (location.hash.match(/^#(?:tab=)?(zones|auto|teleop|defense|export)$/) || [])[1];
+  switchTab(hashTab || (demoMatch ? (demoMatch[1] || 'export') : (location.hash === '#selftest' ? 'export' : 'zones')));
+  if (fieldReady) redrawAll();
+  save();
+  if (location.hash === '#selftest') selftest();
+  if (location.hash === '#demo') {
+    const pre = document.createElement('pre');
+    pre.id = 'demo-out';
+    pre.style.display = 'none';
+    pre.textContent = JSON.stringify(exportPayload(false), null, 2);
+    document.body.appendChild(pre);
+  }
+})();
+</script>
+</body>
+</html>

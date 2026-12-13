@@ -22,6 +22,7 @@ from typing import AsyncIterator, Any
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -241,11 +242,13 @@ def create_app() -> FastAPI:
     install_error_handlers(app)
 
     # 中间件按「从内到外」添加（Starlette 后加的在外层）：
-    # 应用 ← 限流 ← 鉴权 ← 体积上限 ← 安全头 ← CORS(dev)
+    # 应用 ← 限流 ← 鉴权 ← 体积上限 ← 安全头 ← CORS(dev) ← gzip
+    # gzip 放在最外层：JSON/静态资源在出网前就压掉，慢上行（手机热点）能省 70%+ 流量。
     app.add_middleware(RateLimitMiddleware)
     app.add_middleware(AuthMiddleware)
     app.add_middleware(BodyLimitMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
+    app.add_middleware(GZipMiddleware, minimum_size=500)
 
     if env == "dev":
         # 生产由后端托管前端（同源），不需要 CORS；本地 Vite 5173 才放开

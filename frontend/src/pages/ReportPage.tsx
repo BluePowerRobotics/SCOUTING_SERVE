@@ -431,6 +431,7 @@ export function ReportPage() {
 
   const cardColumns = useMemo(() => {
     const wanted = [
+      'rp_estimate',
       'avg_total_accuracy',
       'avg_pollen_accuracy',
       'avg_nectar_accuracy',

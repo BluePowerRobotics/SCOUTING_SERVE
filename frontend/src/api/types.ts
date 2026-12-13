@@ -159,6 +159,17 @@ export interface MatchImportResult {
   [key: string]: unknown;
 }
 
+/** 官方场均 RP 导入结果（docs/04 §14，D-164）：覆盖式快照。 */
+export interface RpImportResult {
+  imported?: number;
+  updated?: number;
+  skipped?: ImportSkipItem[];
+  warnings?: string[];
+  total_rows?: number;
+  event_code?: string;
+  [key: string]: unknown;
+}
+
 export interface BackupResult {
   ok?: boolean;
   backup_dir?: string;

@@ -143,6 +143,13 @@ export function formatReportRate(value: unknown): string {
   return `${Math.round(num)}%`;
 }
 
+/** 官方场均 RP（docs/04 §14，D-164）：官网排行榜口径是两位小数（5.50 / 4.17）。 */
+export function formatReportRp(value: unknown): string {
+  const num = toNumber(value);
+  if (num === null) return '—';
+  return num.toFixed(2);
+}
+
 const PICK_STATUS_TEXT: Record<PickStatus, string> = {
   candidate: '候选',
   picked: '已选',
@@ -196,8 +203,8 @@ export function cellText(row: ReportRow, column: ReportColumn): string {
       return rate === null ? '—' : formatReportRate(rate);
     }
     case 'rp':
-      // TODO(未接官网)：RP 本期没有数据源，恒显示占位，调用方负责加 title。
-      return '—';
+      // 官方场均 RP 快照（后台导入）；没导入显示占位，调用方负责加 title。
+      return formatReportRp(row[column.key]);
     case 'pick':
       return formatPickText(row.pick);
     default:
@@ -276,7 +283,7 @@ function sortValue(row: ReportRow, column: ReportColumn): number | string | null
     case 'rate':
       return toNumber(row[column.key]);
     case 'rp':
-      return null;
+      return toNumber(row[column.key]);
     default: {
       const value = row[column.key];
       if (typeof value === 'string') return value.trim() || null;
@@ -350,8 +357,10 @@ function csvCell(row: ReportRow, column: ReportColumn): string {
       const rate = toNumber(value);
       return rate === null ? '' : formatReportRate(rate);
     }
-    case 'rp':
-      return '';
+    case 'rp': {
+      const num = toNumber(row[column.key]);
+      return num === null ? '' : String(num);
+    }
     case 'pick':
       return row.pick ? formatPickText(row.pick) : '';
     case 'rate': {

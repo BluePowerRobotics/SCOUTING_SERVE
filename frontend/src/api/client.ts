@@ -14,6 +14,7 @@ import type {
   ReportPickBody,
   ReportPickResult,
   ReportTeam,
+  RpImportResult,
   ScheduleResponse,
   ResponsesList,
   ResponsesQuery,
@@ -327,6 +328,19 @@ export function importMatchesCsv(file: File): Promise<MatchImportResult> {
   const form = new FormData();
   form.append('file', file, file.name);
   return request<MatchImportResult>('/matches/import', {
+    method: 'POST',
+    formData: form,
+    timeoutMs: 60000,
+  });
+}
+
+/** 官方场均 RP 导入（D-164）：覆盖写入 team_rp；eventCode 只用于留痕，可空。 */
+export function importRpCsv(file: File, eventCode?: string): Promise<RpImportResult> {
+  const form = new FormData();
+  form.append('file', file, file.name);
+  const code = (eventCode ?? '').trim();
+  if (code) form.append('event_code', code);
+  return request<RpImportResult>('/admin/import-rp', {
     method: 'POST',
     formData: form,
     timeoutMs: 60000,

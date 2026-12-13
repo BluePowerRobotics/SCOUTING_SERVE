@@ -425,6 +425,17 @@ def all_picks(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
     return {str(row["team_key"]): pick_dict(row) for row in rows}
 
 
+def team_rp(conn: sqlite3.Connection, team_key: str) -> sqlite3.Row | None:
+    """docs/04 §14（D-164）：该队当前官方 RP 快照，未导入则 None。"""
+    return conn.execute("SELECT * FROM team_rp WHERE team_key = ?", (team_key,)).fetchone()
+
+
+def all_team_rp(conn: sqlite3.Connection) -> dict[str, float]:
+    """一次性取全表（team_key → 场均 RP），供 overview 批量填充（避免 N+1）。"""
+    rows = conn.execute("SELECT team_key, rp FROM team_rp").fetchall()
+    return {str(row["team_key"]): float(row["rp"]) for row in rows}
+
+
 def pick_dict(row: sqlite3.Row | dict[str, Any] | None) -> dict[str, Any] | None:
     """契约 §10.4/§10.5 的 pick 形状；无记录返回 None（不是空对象）。"""
     if row is None:

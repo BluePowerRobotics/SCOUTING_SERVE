@@ -65,7 +65,7 @@ def test_overview_columns_and_means(api, client):
     assert "avg_auto_balls" not in target
     assert "avg_defense" not in target
     assert "can_shoot_large_sample_n" not in target
-    # 契约 §10.4：RP / 近端 / 远端恒 null + n=0（TODO 未接官网、口径未定）
+    # 契约 §10.4：RP 未导入官方数据（team_rp 空）时 null；近端 / 远端口径未定，恒 null + n=0
     assert target["rp_estimate"] is None
     assert target["avg_near_accuracy"] is None and target["avg_near_accuracy_n"] == 0
     assert target["avg_far_accuracy"] is None and target["avg_far_accuracy_n"] == 0

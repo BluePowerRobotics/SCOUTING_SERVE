@@ -30,6 +30,7 @@ import {
   filterReportRows,
   formatReportNumber,
   formatReportRate,
+  formatReportRp,
   hasPhoto,
   isThinCell,
   nextSort,
@@ -400,9 +401,17 @@ export function ReportPage() {
     }
 
     if (column.kind === 'rp') {
+      const value = row.rp_estimate;
       return (
-        <span className="rpt-rp" title="TODO(未接官网)：RP 贡献待接官网数据，本期恒为空">
-          —
+        <span
+          className="rpt-rp"
+          title={
+            typeof value === 'number'
+              ? '官方场均 RP（后台导入的 FTCScout 官方数据）'
+              : '还没有导入官方 RP：后台维护 → 导入官方 RP'
+          }
+        >
+          {cellText(row, column)}
         </span>
       );
     }
@@ -709,7 +718,7 @@ export function ReportPage() {
           <p className="report-note">
             表格可以左右滑动（共 {columns.length} 列）。右上角 <strong>n=几</strong>{' '}
             表示这一格统计了几场；{`n<${THIN_SAMPLE}`} 的格子是淡黄底，只作参考。
-            「RP贡献」本期还没有官网数据源，恒显示「—」。
+            「RP贡献」是官方场均 RP（两位小数），由后台导入 FTCScout 排行榜数据；没导入的队显示「—」。
           </p>
         </>
       ) : null}
@@ -925,8 +934,8 @@ function TeamDrawer({
                   </div>
                   <div className="rpt-detail-metric">
                     <dt>RP贡献</dt>
-                    <dd>—</dd>
-                    <small>未接入官网</small>
+                    <dd>{formatReportRp(aggregate?.rp_estimate)}</dd>
+                    <small>{aggregate?.rp_estimate == null ? '未导入官方数据' : '官方场均 RP'}</small>
                   </div>
                 </dl>
               </section>

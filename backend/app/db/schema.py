@@ -11,10 +11,12 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VER = 3
+SCHEMA_VER = 4
 # v3（docs/22 §2.1）：删掉 team.city / team.organization。清库后这两列既无输入位、
 # 也无任何导出（CSV 只有 team_number,team_name），留着只是噪声；改表走本文件迁移，
 # 不做「表重建」——SQLite ≥3.35 直接 DROP COLUMN。
+# v4（docs/04 §14，D-164）：新增 team_rp —— 官方赛事网页（FTCScout）场均 RP 的快照，
+# 一支队一行；后台以 CSV 导入覆盖，报告接口读它填 rp_estimate。
 
 DDL: tuple[str, ...] = (
     """
@@ -133,6 +135,19 @@ DDL: tuple[str, ...] = (
         CHECK (status IS NOT NULL OR stars IS NOT NULL OR note IS NOT NULL)
     )
     """,
+    # docs/04 §14（v4，D-164）：官方场均 RP 快照。不是流水，一次导入覆盖旧行；
+    # 只存报告要用的聚合值，不存逐场明细（逐场明细官网可查，这里不做第二份真相源）。
+    """
+    CREATE TABLE IF NOT EXISTS team_rp (
+        team_key       TEXT PRIMARY KEY REFERENCES team(team_key) ON DELETE CASCADE,
+        event_code     TEXT NOT NULL DEFAULT '',
+        rank           INTEGER CHECK (rank IS NULL OR rank > 0),
+        rp             REAL NOT NULL CHECK (rp >= 0),
+        matches_played INTEGER CHECK (matches_played IS NULL OR matches_played >= 0),
+        source         TEXT NOT NULL DEFAULT 'ftcscout',
+        updated_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+    )
+    """,
 )
 
 
@@ -183,6 +198,10 @@ def _migrate(conn: sqlite3.Connection, from_version: int) -> None:
     if from_version < 3:
         # v3：清掉 team 的城市/组织两列（老库才有；新库 DDL 已经不含）。
         _drop_columns(conn, "team", ("city", "organization"))
+    if from_version < 4:
+        # v4（docs/04 §14，D-164）：team_rp 由上面的 DDL 自动建好（IF NOT EXISTS），
+        # 无需额外数据搬运；老库升级后 RP 为空，等后台导入。
+        pass
 
 
 def _drop_columns(conn: sqlite3.Connection, table: str, columns: tuple[str, ...]) -> None:

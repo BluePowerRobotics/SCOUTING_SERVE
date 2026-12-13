@@ -4,7 +4,8 @@
 
 1. ``forms.json`` 升 ``0.2.0``、``direct`` 下线、on_field 分 part1/part2、新字段与删掉的旧字段；
 2. 字段约束（热区 ≤10、路径 5×5、tips 0–20、1–5 打分、命中率 step=5）；
-3. ``SCHEMA_VER = 3`` / ``team_pick`` 表 / ``002``+``003`` 迁移脚本 / v1→v3、v2→v3 旧库原地升级；
+3. ``SCHEMA_VER = 4`` / ``team_pick``+``team_rp`` 表 / ``002``+``003``+``004`` 迁移脚本 /
+   v1→v4、v2→v4 旧库原地升级；
 4. ``field_notes`` 往返、未知 key、超长、空串删、PATCH 与 refill 浅合并、``edit_log``；
 5. tips 合计 >20 的软标记（仍然保存）；
 6. 报告三端点新形状（16 列顺序与 null 语义、单队聚合键、简报 picks 与队友门控）；
@@ -194,16 +195,22 @@ def test_forms_field_constraints_match_contract(client):
 
 
 # ---------------------------------------------------------------------- 3. schema / 迁移
-def test_schema_module_is_v3_and_migrations_exist():
+def test_schema_module_is_v4_and_migrations_exist():
     from app.db import schema as schema_module
 
-    # v3（docs/04 §13.7）：清库后 team 不再有 city/organization
-    assert schema_module.SCHEMA_VER == 3
+    # v4（docs/04 §14，D-164）：team_rp 官方 RP 快照；v3 已删 team.city/organization
+    assert schema_module.SCHEMA_VER == 4
 
     ddl = "\n".join(schema_module.DDL)
     assert "CREATE TABLE IF NOT EXISTS team_pick" in ddl
     for column in ("team_key", "status", "stars", "note", "updated_by", "updated_at"):
         assert column in ddl
+    # docs/04 §14：一队一行的官方场均 RP 快照
+    assert "CREATE TABLE IF NOT EXISTS team_rp" in ddl
+    rp_columns = re.search(r"CREATE TABLE IF NOT EXISTS team_rp \((.*?)\n    \)", ddl, re.S)
+    assert rp_columns is not None, "team_rp 建表语句必须存在"
+    for column in ("team_key", "event_code", "rank", "rp", "matches_played", "source", "updated_at"):
+        assert column in rp_columns.group(1)
     # docs/04 §13.1：新库一次建到位
     assert "field_notes" in ddl
     team_ddl = re.search(r"CREATE TABLE IF NOT EXISTS team \((.*?)\n    \)", ddl, re.S)
@@ -224,6 +231,12 @@ def test_schema_module_is_v3_and_migrations_exist():
     assert "ALTER TABLE team DROP COLUMN city" in v3_text
     assert "ALTER TABLE team DROP COLUMN organization" in v3_text
     assert "user_version = 3" in v3_text
+
+    v4_migration = REPO_ROOT / "db" / "migrations" / "004_team_rp.sql"
+    assert v4_migration.is_file(), "docs/04 §14 的迁移脚本必须存在"
+    v4_text = v4_migration.read_text(encoding="utf-8")
+    assert "CREATE TABLE IF NOT EXISTS team_rp" in v4_text
+    assert "PRAGMA user_version = 4" in v4_text
 
 
 V1_RAW_RESPONSE = """
@@ -247,7 +260,7 @@ CREATE TABLE raw_response (
 
 
 def test_v1_database_upgrades_in_place(tmp_path):
-    """docs/04 §13.5：老库原地加列/建表，不重建表、不丢行、写 user_version=3。"""
+    """docs/04 §13.5：老库原地加列/建表，不重建表、不丢行、写 user_version=4。"""
     from app.db import schema as schema_module
 
     db_file = tmp_path / "v1.db"
@@ -265,12 +278,16 @@ def test_v1_database_upgrades_in_place(tmp_path):
 
     columns = {row[1] for row in conn.execute("PRAGMA table_info(raw_response)")}
     assert "field_notes" in columns, "v1 旧库必须补上 field_notes 列"
-    assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 3
+    assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 4
     assert conn.execute("SELECT count(*) FROM raw_response").fetchone()[0] == 1, "升级不许丢数据"
     tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert "team_pick" in tables
     pick_columns = {row[1] for row in conn.execute("PRAGMA table_info(team_pick)")}
     assert {"team_key", "status", "stars", "note", "updated_by", "updated_at"} <= pick_columns
+    # docs/04 §14（D-164）：v4 新表在建表时自动补齐，老库升级后为空、等后台导入
+    assert "team_rp" in tables
+    rp_columns = {row[1] for row in conn.execute("PRAGMA table_info(team_rp)")}
+    assert {"team_key", "event_code", "rank", "rp", "matches_played", "source", "updated_at"} <= rp_columns
 
     # 幂等：重复初始化不重建、不丢行
     schema_module.init_db(conn, "0.2.0")
@@ -314,7 +331,7 @@ def test_v2_database_drops_team_city_organization_in_place(tmp_path):
     columns = {row[1] for row in conn.execute("PRAGMA table_info(team)")}
     assert "city" not in columns
     assert "organization" not in columns
-    assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 3
+    assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == 4
     row = conn.execute("SELECT * FROM team").fetchone()
     assert row["team_key"] == "20001" and row["team_name"] == "老队伍", "升级不许丢行"
 

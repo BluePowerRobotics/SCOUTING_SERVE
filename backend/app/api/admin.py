@@ -1,10 +1,12 @@
-"""管理端点（契约 §7）：重载配置、备份数据库。
+"""管理端点（契约 §7）：重载配置、备份数据库、导入官方 RP。
 
-这两个接口是「现场救火」用的：
+这几个接口是「现场救火」用的：
 
 - ``POST /api/admin/reload-config``：改完 forms.json / members.json 不用重启；
   校验不过就 400，**旧配置继续生效**（不能因为手滑改坏 JSON 让全队填不了表）。
 - ``POST /api/admin/backup``：VACUUM INTO 快照 + uploads.tar，比赛开始前点一下。
+- ``POST /api/admin/import-rp``：上传官方场均 RP（FTCScout 排行榜导出 CSV），
+  覆盖式写入 ``team_rp``；报告里的「RP贡献」列立刻有值（D-164）。
 """
 
 from __future__ import annotations
@@ -12,10 +14,11 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends
+from fastapi import APIRouter, Body, Depends, File, Form, UploadFile
 
 from ..core.backup import perform_backup
 from ..core.config_store import ConfigError
+from ..core.csvio import parse_rp_csv
 from ..core.errors import ApiError
 from ..core.logging_setup import log_event
 from ..core.timeoffset import (
@@ -26,6 +29,7 @@ from ..core.timeoffset import (
     set_offset_seconds,
 )
 from ..core.timeutil import local_iso_now
+from ..db.connection import transaction
 from ..db.schema import SCHEMA_VER
 from .deps import get_ctx, get_db
 
@@ -150,3 +154,66 @@ def set_time_offset(
         real_time=real_iso_now(),
     )
     return {"ok": True, **_time_offset_payload()}
+
+
+@router.post("/import-rp")
+async def import_rp(
+    file: UploadFile = File(..., description="官方场均 RP 的 CSV 导出（FTCScout 排行榜）"),
+    event_code: str | None = Form(default=None, description="赛事代码，例如 CNSHQ4；缺省用 CSV 里的 event_code 列"),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict[str, Any]:
+    """导入官方场均 RP（D-164，docs/04 §14）。
+
+    语义：**覆盖快照**，不是流水。同一队重复导入只保留最新一次；队伍库里没有的队号
+    跳过并写进 warnings（外键不允许凭空造队）；从未导入过的队 rp_estimate 仍是 null。
+    """
+    data = await file.read()
+    if not data.strip():
+        raise ApiError(400, "CSV_INVALID", "上传的 CSV 是空文件", "file")
+    rows, skipped, warnings = parse_rp_csv(data)
+    code = (event_code or "").strip()
+    if not code:
+        code = next((row["event_code"] for row in rows if row["event_code"]), "")
+
+    known = {row["team_key"] for row in conn.execute("SELECT team_key FROM team")}
+    existing = {row["team_key"] for row in conn.execute("SELECT team_key FROM team_rp")}
+    imported = updated = 0
+    with transaction(conn):
+        for row in rows:
+            if row["team_key"] not in known:
+                warnings.append(f"队号 {row['team_key']} 不在队伍库，已跳过（先导入队伍 CSV 再导 RP）")
+                continue
+            if row["team_key"] in existing:
+                updated += 1
+            else:
+                imported += 1
+            conn.execute(
+                """
+                INSERT INTO team_rp (team_key, event_code, rank, rp, matches_played, source, updated_at)
+                VALUES (?, ?, ?, ?, ?, 'ftcscout', strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+                ON CONFLICT(team_key) DO UPDATE SET
+                    event_code = excluded.event_code,
+                    rank = excluded.rank,
+                    rp = excluded.rp,
+                    matches_played = excluded.matches_played,
+                    source = excluded.source,
+                    updated_at = excluded.updated_at
+                """,
+                (row["team_key"], code, row["rank"], row["rp"], row["matches_played"]),
+            )
+    log_event(
+        "rp_imported",
+        event_code=code,
+        imported=imported,
+        updated=updated,
+        skipped=len(skipped),
+        warnings=len(warnings),
+    )
+    return {
+        "imported": imported,
+        "updated": updated,
+        "skipped": skipped,
+        "warnings": warnings,
+        "total_rows": len(rows),
+        "event_code": code,
+    }

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import {
   ApiError,
   backupNow,
   getTeams,
   getTimeOffset,
   importMatchesCsv,
+  importRpCsv,
   importTeamsCsv,
   patchTeam,
   reloadConfig,
@@ -15,6 +17,7 @@ import type {
   ImportSkipItem,
   MatchImportResult,
   ReloadConfigResult,
+  RpImportResult,
   Team,
   TeamImportResult,
   TimeOffsetInfo,
@@ -23,12 +26,13 @@ import { PageShell } from '../components/PageShell';
 import { EmptyBlock, ErrorBlock, LoadingBlock } from '../components/StateBlocks';
 import { toUserMessage } from '../lib/fields';
 
-type ImportOutcome = TeamImportResult | MatchImportResult;
+type ImportOutcome = TeamImportResult | MatchImportResult | RpImportResult;
 type FlagField = 'is_ally' | 'is_rival';
-type ImportKind = 'team' | 'match';
+type ImportKind = 'team' | 'match' | 'rp';
 
 const TEAM_CSV_HEADER = 'team_number,team_name';
 const MATCH_CSV_HEADER = 'match_label,match_no,scheduled_at,red_1,red_2,blue_1,blue_2';
+const RP_CSV_HEADER = 'Rank,Team,RS,Played（队号列可带名，如 22406 上海某队）';
 
 /** ISO 时间 → `datetime-local` 输入框的本地值（精确到分钟）。 */
 function toLocalInputValue(iso: string): string {
@@ -61,8 +65,23 @@ function skippedOf(result: ImportOutcome): ImportSkipItem[] {
 }
 
 function warningsOf(result: ImportOutcome): string[] {
-  const raw = (result as MatchImportResult).warnings;
+  const raw = (result as { warnings?: unknown }).warnings;
   return Array.isArray(raw) ? raw.filter((item): item is string => typeof item === 'string') : [];
+}
+
+/** 三种导入的警告框导语不同：赛程是丢对手槽位，RP 是队号不在队伍库。 */
+function warningLead(kind: ImportKind): ReactNode {
+  if (kind === 'match') {
+    return (
+      <>
+        赛程里引用的队伍如果还没导入，对应槽位会被<strong>置空</strong>；不是导入成功就代表对手还在。
+      </>
+    );
+  }
+  if (kind === 'rp') {
+    return '队号不在队伍库的行会被跳过；请先导入队伍 CSV，再导官方 RP。';
+  }
+  return '被跳过的行没有写入数据库；按提示改好 CSV 后再导一次。';
 }
 
 function skipReason(item: ImportSkipItem): string {
@@ -120,9 +139,7 @@ function ImportResultPanel({ kind, result }: { kind: ImportKind; result: ImportO
           <strong className="admin-warning-title">
             ⚠ 有 {warnings.length} 条警告，务必逐条核对
           </strong>
-          <p className="admin-warning-lead">
-            赛程里引用的队伍如果还没导入，对应槽位会被<strong>置空</strong>；不是导入成功就代表对手还在。
-          </p>
+          <p className="admin-warning-lead">{warningLead(kind)}</p>
           <ul className="admin-warning-list">
             {warnings.map((warning, index) => (
               <li key={`${warning}-${index}`}>{warning}</li>
@@ -195,6 +212,12 @@ export function AdminPage() {
   const [matchImportResult, setMatchImportResult] = useState<MatchImportResult | null>(null);
   const [matchImportError, setMatchImportError] = useState<string | null>(null);
 
+  const [rpFile, setRpFile] = useState<File | null>(null);
+  const [rpEventCode, setRpEventCode] = useState('');
+  const [rpImporting, setRpImporting] = useState(false);
+  const [rpImportResult, setRpImportResult] = useState<RpImportResult | null>(null);
+  const [rpImportError, setRpImportError] = useState<string | null>(null);
+
   const [flagSaving, setFlagSaving] = useState<string | null>(null);
 
   const [backupRunning, setBackupRunning] = useState(false);
@@ -211,7 +234,7 @@ export function AdminPage() {
   const [offsetSaving, setOffsetSaving] = useState(false);
   const [offsetError, setOffsetError] = useState<string | null>(null);
 
-  const busy = teamImporting || matchImporting || backupRunning || reloadRunning;
+  const busy = teamImporting || matchImporting || rpImporting || backupRunning || reloadRunning;
   const flagsDisabled = busy || flagSaving !== null;
 
   const refreshTeams = useCallback(async () => {
@@ -271,6 +294,20 @@ export function AdminPage() {
       setMatchImportError(toUserMessage(error));
     } finally {
       setMatchImporting(false);
+    }
+  };
+
+  const handleRpImport = async () => {
+    if (!rpFile || busy) return;
+    setRpImporting(true);
+    setRpImportError(null);
+    setRpImportResult(null);
+    try {
+      setRpImportResult(await importRpCsv(rpFile, rpEventCode));
+    } catch (error) {
+      setRpImportError(toUserMessage(error));
+    } finally {
+      setRpImporting(false);
     }
   };
 
@@ -378,6 +415,9 @@ export function AdminPage() {
           顺序很重要：<strong>先导入队伍 CSV，再导入赛程 CSV</strong>。赛程引用的队伍不存在时，
           对应槽位会被置空并在下方逐条警告。
         </p>
+        <p>
+          官方场均 RP 走第 3 步：从 FTCScout 排行榜 CSV 导入，报告页「RP贡献」列读的就是它。
+        </p>
         <p className="admin-intro-warn">
           下面的操作会直接改服务器数据，点一次等结果，不要连点；导入和备份进行中按钮会禁用。
         </p>
@@ -466,11 +506,66 @@ export function AdminPage() {
         ) : null}
       </section>
 
+      {/* ---------------- 官方 RP 导入 ---------------- */}
+      <section className="card admin-section">
+        <div className="admin-section-head">
+          <h2 className="admin-section-title">3. 导入官方 RP</h2>
+          <p className="admin-section-desc">
+            FTCScout 排行榜导出的 CSV 直接可用，表头至少要有 <code>Team</code> +{' '}
+            <code>RS</code>（也认 <code>team_number,rp</code>）。一队一行、按队号覆盖：
+            重复导入只会更新不重复建行；队号不在队伍库的会被跳过并逐条警告。
+          </p>
+        </div>
+        <label className="admin-file-label" htmlFor="rp-event-code">
+          赛事代码（只用于留痕，可留空）
+        </label>
+        <input
+          id="rp-event-code"
+          className="admin-file-input"
+          type="text"
+          placeholder="例如 CNSHQ4"
+          value={rpEventCode}
+          disabled={busy}
+          data-testid="rp-event-code"
+          onChange={(event) => setRpEventCode(event.target.value)}
+        />
+        <p className="admin-muted">表头参考：{RP_CSV_HEADER}</p>
+        <label className="admin-file-label" htmlFor="rp-csv">
+          选择官方 RP CSV 文件
+        </label>
+        <input
+          id="rp-csv"
+          className="admin-file-input"
+          type="file"
+          accept=".csv,text/csv"
+          disabled={busy}
+          data-testid="rp-csv"
+          onChange={(event) => {
+            setRpFile(event.target.files?.[0] ?? null);
+            event.target.value = '';
+          }}
+        />
+        <p className="admin-file-name" data-testid="rp-file-name">
+          {rpFile ? `已选：${rpFile.name}` : '未选择文件'}
+        </p>
+        <button
+          type="button"
+          className="btn btn-primary btn-block"
+          disabled={!rpFile || busy}
+          data-testid="rp-import-btn"
+          onClick={() => void handleRpImport()}
+        >
+          {rpImporting ? '正在导入 RP…' : '导入官方 RP'}
+        </button>
+        {rpImportError ? <ErrorBlock message={rpImportError} /> : null}
+        {rpImportResult ? <ImportResultPanel kind="rp" result={rpImportResult} /> : null}
+      </section>
+
       {/* ---------------- 队伍标记 ---------------- */}
       <section className="card admin-section">
         <div className="admin-section-head admin-section-head-row">
           <div>
-            <h2 className="admin-section-title">3. 队伍列表与标记</h2>
+            <h2 className="admin-section-title">4. 队伍列表与标记</h2>
             <p className="admin-section-desc">
               点「是/否」就地切换，立即保存。「我方/盟友」都记在 is_ally 这一个标记上。
             </p>
@@ -560,7 +655,7 @@ export function AdminPage() {
       {/* ---------------- 备份 ---------------- */}
       <section className="card admin-section">
         <div className="admin-section-head">
-          <h2 className="admin-section-title">4. 立即备份</h2>
+          <h2 className="admin-section-title">5. 立即备份</h2>
           <p className="admin-section-desc">
             备份数据库快照和全部现场照片。只有返回 <code>verified: true</code> 才算成功。
           </p>
@@ -611,7 +706,7 @@ export function AdminPage() {
       {/* ---------------- 重载配置 ---------------- */}
       <section className="card admin-section">
         <div className="admin-section-head">
-          <h2 className="admin-section-title">5. 重载表单配置</h2>
+          <h2 className="admin-section-title">6. 重载表单配置</h2>
           <p className="admin-section-desc">
             改完 forms.json / members.json 后点这里，不用重启服务。校验失败会保留旧配置。
           </p>
@@ -672,7 +767,7 @@ export function AdminPage() {
       {/* ---------------- 时间偏移 ---------------- */}
       <section className="card admin-section">
         <div className="admin-section-head">
-          <h2 className="admin-section-title">6. 时间偏移（演练用）</h2>
+          <h2 className="admin-section-title">7. 时间偏移（演练用）</h2>
           <p className="admin-section-desc">
             让系统「以为现在是另一个时间」：只影响「下一场是哪场」等赛程判断，不修改入库时间。
             <strong>重启服务自动归零</strong>，比赛日请保持 0。
@@ -734,7 +829,7 @@ export function AdminPage() {
       </section>
 
       <p className="admin-muted admin-foot">
-        导入/备份进行中请等按钮恢复再操作；时间偏移只在本次进程内，重启自动归零。
+        导入/备份进行中请等按钮恢复再操作；导入顺序：队伍 → 赛程 → 官方 RP。时间偏移只在本次进程内，重启自动归零。
       </p>
     </PageShell>
   );

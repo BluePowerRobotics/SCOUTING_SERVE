@@ -37,6 +37,23 @@ MATCH_HEADER_ALIASES: dict[str, tuple[str, ...]] = {
     "blue_2": ("blue_2", "blue2", "蓝2", "蓝方2"),
 }
 
+# docs/04 §14（D-164）：官方场均 RP 导入。来源是 FTCScout 的排行榜导出，
+# 表头各版本不完全一样，所以别名放宽；「队号」列可能是纯数字，也可能是
+# 「22406 上海xxx」这种带队名的单元格，用正则从里面抠 4~5 位数字。
+RP_HEADER_ALIASES: dict[str, tuple[str, ...]] = {
+    "team_key": ("team_number", "team_key", "team_no", "number", "team", "队伍", "队号", "队伍编号"),
+    "rank": ("rank", "ranking", "rs_rank", "rank_rs", "排名", "名次", "排行"),
+    "rp": ("rp", "rs", "avg_rp", "average_rp", "rp_per_match", "场均rp", "场均 rp", "rp/场"),
+    "matches_played": ("matches_played", "played", "matches", "qual_matches_played", "场次", "已打场次", "出场"),
+    "event_code": ("event_code", "event", "赛事代码", "赛事"),
+}
+
+# 队号单元格：``22406`` / ``#22406`` / ``22406 上海某队``。必须从开头就是队号，
+# 允许前后空白——``abc1234`` 这种不认（宁可跳过让用户看到原因，也不猜）。
+RP_TEAM_CELL_RE = re.compile(r"^\s*#?\s*(\d{4,5})(?=$|\s)")
+RP_MAX_SANE = 10.0  # 场均 RP 的合理上限；超过多半不是「场均 RP」列，宁可不收
+
+
 
 def decode_csv_text(data: bytes) -> str:
     for encoding in ("utf-8-sig", "utf-8", "gb18030"):
@@ -161,6 +178,86 @@ def parse_matches_csv(data: bytes) -> tuple[list[dict[str, Any]], list[dict[str,
                 entry[slot] = value  # 是否存在于 team 表由调用方校验（外键）
         matches.append(entry)
     return matches, skipped, warnings
+
+
+def parse_rp_csv(data: bytes) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
+    """解析官方场均 RP（FTCScout 排行榜导出）。
+
+    行级坏数据只跳过该行并写 ``skipped``（和队伍/赛程导入同一条纪律）；``rank`` 与
+    ``matches_played`` 是可选统计，坏值降级为 None 并写 ``warnings``，不连累 RP 本身。
+    """
+    text = decode_csv_text(data)
+    rows_out: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    seen: set[str] = set()
+    for line, raw in _rows(text):
+        row = _normalize_row(raw, RP_HEADER_ALIASES)
+        if not any(row.values()):
+            continue
+        match = RP_TEAM_CELL_RE.match(row.get("team_key", ""))
+        if match is None:
+            skipped.append(
+                {
+                    "line": line,
+                    "reason": f"队号列应以 4~5 位数字开头：{row.get('team_key', '')!r}（例如 22406 或 22406 上海某队）",
+                }
+            )
+            continue
+        key = match.group(1)
+        if key in seen:
+            skipped.append({"line": line, "reason": f"文件内队号重复：{key}"})
+            continue
+        rp_text = row.get("rp", "").strip()
+        if not rp_text:
+            skipped.append({"line": line, "reason": f"队号 {key} 缺少 RP（rs/场均rp）"})
+            continue
+        try:
+            rp = float(rp_text)
+        except ValueError:
+            skipped.append({"line": line, "reason": f"队号 {key} 的 RP 不是数字：{rp_text!r}"})
+            continue
+        if not (0.0 <= rp <= RP_MAX_SANE):
+            skipped.append({"line": line, "reason": f"队号 {key} 的 RP={rp:g} 不在 0~{RP_MAX_SANE:g}（多半不是场均 RP）"})
+            continue
+
+        rank: int | None = None
+        rank_text = row.get("rank", "").strip().lstrip("#")
+        if rank_text:
+            try:
+                rank = int(float(rank_text))
+            except ValueError:
+                warnings.append(f"第 {line} 行（{key}）排名无法解析：{rank_text!r}，按空处理")
+                rank = None
+            else:
+                if rank <= 0:
+                    warnings.append(f"第 {line} 行（{key}）排名不是正数：{rank}，按空处理")
+                    rank = None
+
+        played: int | None = None
+        played_text = row.get("matches_played", "").strip()
+        if played_text:
+            try:
+                played = int(float(played_text))
+            except ValueError:
+                warnings.append(f"第 {line} 行（{key}）场次无法解析：{played_text!r}，按空处理")
+                played = None
+            else:
+                if played < 0:
+                    warnings.append(f"第 {line} 行（{key}）场次是负数：{played}，按空处理")
+                    played = None
+
+        seen.add(key)
+        rows_out.append(
+            {
+                "team_key": key,
+                "rank": rank,
+                "rp": round(rp, 4),
+                "matches_played": played,
+                "event_code": row.get("event_code", "").strip(),
+            }
+        )
+    return rows_out, skipped, warnings
 
 
 # ---------------------------------------------------------------------- 导出

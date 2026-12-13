@@ -32,6 +32,7 @@ from ..core.validation import extract_path_list, extract_points
 from ..db.connection import transaction
 from ..db.repo import (
     all_picks,
+    all_team_rp,
     field_conflicts,
     field_notes_of,
     latest_edit_by,
@@ -43,6 +44,7 @@ from ..db.repo import (
     payload_of,
     pick_dict,
     pick_row,
+    team_rp,
     team_visible_images,
 )
 from ..db.rows import attachment_dict, match_dict, team_dict
@@ -324,8 +326,16 @@ def _last60(rows: list[sqlite3.Row]) -> tuple[bool, float | None, int]:
     return any(flag == 1.0 for flag in flags), fmean(flags), len(flags)
 
 
-def _derived(rows: list[sqlite3.Row], bounds: dict[str, tuple[float | None, float | None]]) -> dict[str, Any]:
-    """契约 §10.4/§10.5 新增的全部派生指标（总览与单队页共用同一份口径）。"""
+def _derived(
+    rows: list[sqlite3.Row],
+    bounds: dict[str, tuple[float | None, float | None]],
+    rp: float | None = None,
+) -> dict[str, Any]:
+    """契约 §10.4/§10.5 新增的全部派生指标（总览与单队页共用同一份口径）。
+
+    ``rp`` 是官方场均 RP 快照（docs/04 §14，D-164）：调用方从 ``team_rp`` 读好再传进来，
+    没导入就是 None —— 不在这里查库，因为本函数只做「由答卷行推出指标」。
+    """
     stability, stability_n = _auto_stability(rows)
     cycles, _ = _numbers(rows, "teleop_cycles", bounds)
     pollen, _ = _numbers(rows, "pollen_accuracy", bounds)
@@ -358,8 +368,9 @@ def _derived(rows: list[sqlite3.Row], bounds: dict[str, tuple[float | None, floa
         "speed_score_n": len(speed),
         "interference_score": _round(_mean(interference), 2),
         "interference_score_n": len(interference),
-        # D-131 / 契约 §10.4：RP 还没接官网，恒 null；近端/远端命中口径未定，恒 null + n=0。
-        "rp_estimate": None,
+        # D-131 / 契约 §10.4：RP 来自官方快照（team_rp，D-164），没导入就是 null；
+        # 近端/远端命中口径未定，恒 null + n=0。
+        "rp_estimate": rp,
         "avg_near_accuracy": None,
         "avg_near_accuracy_n": 0,
         "avg_far_accuracy": None,
@@ -439,6 +450,7 @@ def overview(
     bounds = _bounds_of(get_ctx(request).config, "on_field")
     teams = conn.execute("SELECT * FROM team ORDER BY team_key").fetchall()
     picks = all_picks(conn)
+    rp_map = all_team_rp(conn)
     order = _match_order_map(conn)
 
     grouped: dict[str, list[sqlite3.Row]] = {}
@@ -454,7 +466,7 @@ def overview(
             continue
         team_rows = grouped.get(team_key, [])
         stats = _stats(team_rows, bounds)
-        derived = _derived(team_rows, bounds)
+        derived = _derived(team_rows, bounds, rp_map.get(team_key))
         rows.append(
             {
                 "team_key": team_key,
@@ -628,7 +640,8 @@ def team_report(
 
     all_rows = _on_field_rows(conn, key)
     stats = _stats(all_rows, bounds)
-    derived = _derived(all_rows, bounds)
+    rp_row = team_rp(conn, key)
+    derived = _derived(all_rows, bounds, float(rp_row["rp"]) if rp_row is not None else None)
     superseded_count = int(
         conn.execute(
             "SELECT count(*) FROM raw_response WHERE team_key = ? AND form_type = 'on_field' AND is_superseded = 1",
@@ -734,7 +747,8 @@ def _opponent_payload(
     team_row = conn.execute("SELECT * FROM team WHERE team_key = ?", (team_key,)).fetchone()
     rows = _on_field_rows(conn, team_key)
     stats = _stats(rows, bounds)
-    derived = _derived(rows, bounds)
+    rp_row = team_rp(conn, team_key)
+    derived = _derived(rows, bounds, float(rp_row["rp"]) if rp_row is not None else None)
     image_items = [attachment_dict(row) for row in team_visible_images(conn, team_key, limit=6)]
 
     paths: list[dict[str, Any]] = []

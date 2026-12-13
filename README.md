@@ -24,6 +24,10 @@ SCOUTING_SERVE 把它们收拢成一份**结构化的、随时可查的、开打
 | **赛中观察** `on_field` | 场上观察者 | 比赛结束后一次填完 | 自动/手动路线与路径图、HIVE 翻转次数、PARK、做球种类、小球/大球热区打点、命中率、耐撞、干扰、防守位置、得分侧重、循环数、一句话总结 |
 
 > **v0.2（2026-12-11）**：原「直接交流」表单已删除（D-124）；「场下沟通 / 场上观察」更名为「赛前观察 / 赛中观察」。契约见 [`docs/03-接口契约.md`](docs/03-接口契约.md) §10，表结构见 [`docs/04-数据库设计.md`](docs/04-数据库设计.md) §13。
+>
+> **官方 RP（2026-12-13）**：报告页「RP贡献」已接 FTCScout 官方排行榜（2026 CNSHQ4，24 队场均 RP），
+> 后台 `/admin` 第 3 区上传（`POST /api/admin/import-rp`），表结构见 [`docs/04-数据库设计.md`](docs/04-数据库设计.md) §14，
+> 来源与全流程见 [`docs/26-官方RP导入-2026-12-13.md`](docs/26-官方RP导入-2026-12-13.md)。
 
 ## 八种题型（配置驱动，改题不改代码）
 
@@ -81,7 +85,7 @@ python -m uvicorn app.main:app --app-dir backend --port 8000
 
 | 验证层 | 脚本 | 规模 | 最近结果 |
 |---|---|---|---|
-| 后端单元/接口 | `pytest backend/tests` | 131 项 | 全通过 |
+| 后端单元/接口 | `pytest backend/tests` | 209 项 | 全通过 |
 | 端到端数据流 | `scripts/e2e_smoke.py` | 64 项检查 | PASS 64/64 |
 | 20 人并发压测 | `scripts/load_probe.py` | 14 项检查 | PASS 14/14 |
 | 真浏览器联调 | `scripts/browser_e2e.py` | 31 项检查 | PASS 31/31 |
@@ -124,7 +128,8 @@ python -m uvicorn app.main:app --app-dir backend --port 8000
 | [`docs/05-部署与现场手册.md`](docs/05-部署与现场手册.md) | 从零安装到比赛日现场处置 |
 | [`docs/06-赛前检查清单.md`](docs/06-赛前检查清单.md) | 22 项可勾选的赛前检查 |
 | [`docs/07-BIOBUZZ规则摘要.md`](docs/07-BIOBUZZ规则摘要.md) | 赛季规则里"该看什么"的部分 |
-| [`docs/decisions/`](docs/decisions/) | 109 条决策，每条含理由 |
+| [`docs/decisions/`](docs/decisions/) | 109 条决策，每条含理由；官方 RP 接入见 `05-官方RP数据接入裁决.md` |
+| [`docs/25-官方资格赛赛程录入-2026-12-13.md`](docs/25-官方资格赛赛程录入-2026-12-13.md) · [`docs/26-官方RP导入-2026-12-13.md`](docs/26-官方RP导入-2026-12-13.md) | 官方赛程 36 场 / 官方场均 RP 24 队的来源、口径与执行留痕 |
 | [`docs/questions/`](docs/questions/) | 问题清单（已全部裁决，留档备查） |
 
 ## 开发约定

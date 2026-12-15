@@ -1,6 +1,13 @@
 import type {
+  AdminMemberList,
+  AdminMemberResponse,
+  AdminSubmissionsQuery,
+  AdminSubmissionsResponse,
   AppSettings,
   BackupResult,
+  ConflictListResponse,
+  VerdictBody,
+  VerdictResult,
   FieldNotes,
   FormsResponse,
   HealthResponse,
@@ -592,6 +599,82 @@ export function createMemo(body: {
 
 export function deleteMemo(id: number): Promise<{ ok: boolean; id: number }> {
   return request<{ ok: boolean; id: number }>(`/memos/${id}`, { method: 'DELETE' });
+}
+
+/** 管理员修改备忘录正文（普通队员调用会被后端 403）。 */
+export function updateMemo(id: number, body: { body: string }): Promise<MemoItem> {
+  return request<MemoItem>(`/memos/${id}`, { method: 'PATCH', body });
+}
+
+/* ------------------------------------------------------------------ */
+/* 管理员后台：队员管理 / 填写日志 / 冲突裁决                            */
+/* ------------------------------------------------------------------ */
+
+export function getAdminMembers(): Promise<AdminMemberList> {
+  return request<AdminMemberList>('/admin/members');
+}
+
+export function createAdminMember(body: { name: string; code: string }): Promise<AdminMemberResponse> {
+  return request<AdminMemberResponse>('/admin/members', { method: 'POST', body });
+}
+
+export function patchAdminMember(key: string, body: { code: string }): Promise<AdminMemberResponse> {
+  return request<AdminMemberResponse>(`/admin/members/${encodeURIComponent(key)}`, {
+    method: 'PATCH',
+    body,
+  });
+}
+
+export function getAdminSubmissions(
+  query: AdminSubmissionsQuery = {},
+  signal?: AbortSignal,
+): Promise<AdminSubmissionsResponse> {
+  const params: Record<string, string | number | undefined> = {
+    submitter: query.submitter,
+    match_label: query.match_label,
+    team_key: query.team_key,
+    form_type: query.form_type,
+    limit: query.limit,
+    offset: query.offset,
+  };
+  return request<AdminSubmissionsResponse>(`/admin/submissions${buildQuery(params)}`, {
+    signal,
+    timeoutMs: 20000,
+  });
+}
+
+export function getAdminConflicts(
+  groupBy: 'team' | 'match',
+  signal?: AbortSignal,
+): Promise<ConflictListResponse> {
+  return request<ConflictListResponse>(`/admin/conflicts${buildQuery({ group_by: groupBy })}`, {
+    signal,
+    timeoutMs: 20000,
+  });
+}
+
+/** 保存管理员裁决（value 与字段类型一致；custom=true 表示「其他」手填）。 */
+export function putAdminVerdict(body: VerdictBody): Promise<VerdictResult> {
+  return request<VerdictResult>('/admin/verdicts', { method: 'PUT', body });
+}
+
+/** 撤销裁决；match_label 为 null 表示该冲突没有场次。 */
+export function deleteAdminVerdict(params: {
+  team_key: string;
+  form_type: string;
+  match_label?: string | null;
+  field: string;
+}): Promise<{ ok?: boolean } & Record<string, unknown>> {
+  const query: Record<string, string | number | undefined> = {
+    team_key: params.team_key,
+    form_type: params.form_type,
+    match_label: params.match_label ?? undefined,
+    field: params.field,
+  };
+  return request<{ ok?: boolean } & Record<string, unknown>>(
+    `/admin/verdicts${buildQuery(query)}`,
+    { method: 'DELETE' },
+  );
 }
 
 /* ------------------------------------------------------------------ */

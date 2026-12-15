@@ -5,6 +5,7 @@ import type { Team } from '../api/types';
 import { PageShell } from '../components/PageShell';
 import { EmptyBlock, ErrorBlock, LoadingBlock } from '../components/StateBlocks';
 import { toUserMessage } from '../lib/fields';
+import { isAdmin } from '../lib/auth';
 
 export function TeamsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -142,8 +143,15 @@ export function TeamsPage() {
       ) : null}
 
       <p className="field-hint">
-        队伍来自提交过的队号。这一页只读；要导入队伍总表、改队名或标记我方/对手，去
-        <Link to="/admin">后台</Link>。
+        队伍来自提交过的队号。这一页只读；
+        {isAdmin() ? (
+          <>
+            要导入队伍总表、改队名或标记我方/对手，去
+            <Link to="/admin">管理员后台</Link>。
+          </>
+        ) : (
+          <>要导入队伍总表、改队名或标记我方/对手，请联系管理员。</>
+        )}
       </p>
     </PageShell>
   );

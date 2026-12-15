@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { getHealth, logout } from '../api/client';
 import type { HealthResponse } from '../api/types';
 import { MemberPicker } from '../components/MemberPicker';
-import { clearAuth, getAuthMember } from '../lib/auth';
+import { clearAuth, getAuthMember, isAdmin } from '../lib/auth';
 import { useMember } from '../state/member';
 import { useForms } from '../state/forms';
 import { useMembers } from '../state/members';
@@ -47,6 +47,7 @@ export function HomePage() {
 
   // D-154：队员码登录后身份固定，首页直接显示「我是：姓名」，不再让页面改。
   const identity = getAuthMember();
+  const admin = isAdmin();
   const switchMember = useCallback(() => {
     void logout().catch(() => undefined);
     clearAuth();
@@ -231,13 +232,15 @@ export function HomePage() {
               <small>队号 / 队名 / 我方与对手</small>
             </span>
           </Link>
-          <Link className="home-link" to="/admin">
-            <span aria-hidden="true">🛠</span>
-            <span>
-              <strong>后台维护</strong>
-              <small>导入队伍/赛程 · 标记 · 备份</small>
-            </span>
-          </Link>
+          {admin ? (
+            <Link className="home-link" to="/admin" data-testid="nav-admin">
+              <span aria-hidden="true">🛠</span>
+              <span>
+                <strong>管理员后台</strong>
+                <small>队员管理 · 填写日志 · 冲突裁决 · 系统维护</small>
+              </span>
+            </Link>
+          ) : null}
         </nav>
 
         <p className="home-footnote">

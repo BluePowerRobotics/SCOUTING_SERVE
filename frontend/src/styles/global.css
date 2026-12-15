@@ -4550,3 +4550,628 @@ select.text-input {
   border-radius: 4px;
   padding: 1px 4px;
 }
+
+/* ============================================================
+   管理员后台（系统维护 / 队员管理 / 填写日志 / 冲突裁决）
+   ============================================================ */
+.admin-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 10px;
+}
+
+.admin-tab {
+  min-height: var(--tap);
+  padding: 8px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.admin-tab.is-active {
+  background: var(--blue-700);
+  border-color: var(--blue-700);
+  color: #fff;
+}
+
+.admin-quick-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin: 0 0 16px;
+  font-size: 14px;
+}
+
+.admin-quick-links a {
+  color: var(--blue-700);
+  font-weight: 600;
+  text-decoration: none;
+  padding: 6px 2px;
+}
+
+.admin-quick-links a:hover {
+  text-decoration: underline;
+}
+
+.admin-tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.admin-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.admin-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.admin-panel-title {
+  margin: 0 0 4px;
+  font-size: 20px;
+}
+
+.admin-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.admin-notice {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--ok-bg);
+  color: var(--ok);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.admin-subtitle {
+  margin: 0;
+  font-size: 16px;
+}
+
+.admin-add-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.admin-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 12px;
+}
+
+.admin-filters {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.admin-form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 150px;
+  flex: 1 1 160px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.admin-filters .admin-form-field {
+  max-width: 260px;
+}
+
+.admin-form-field .text-input {
+  width: 100%;
+}
+
+.admin-filter-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.admin-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.admin-table th,
+.admin-table td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.admin-table th {
+  background: var(--blue-050);
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.admin-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.admin-table code {
+  font-family: Consolas, 'Courier New', monospace;
+  font-size: 13px;
+}
+
+.admin-nowrap {
+  white-space: nowrap;
+}
+
+.admin-code {
+  font-family: Consolas, 'Courier New', monospace;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.admin-reveal-btn {
+  margin-left: 8px;
+  font-size: 13px;
+}
+
+.admin-inline-edit {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.admin-inline-edit .text-input {
+  width: 150px;
+}
+
+.admin-clickable {
+  cursor: pointer;
+}
+
+.admin-clickable:hover {
+  background: var(--blue-050);
+}
+
+.admin-submission-detail td {
+  background: #f8fbff;
+  padding: 12px;
+}
+
+.badge-superseded {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.admin-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.admin-pagination-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.admin-payload {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.admin-payload-title {
+  margin: 0;
+  font-size: 15px;
+}
+
+.admin-payload-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 0;
+  border-bottom: 1px dashed var(--line);
+}
+
+.admin-payload-row:last-child {
+  border-bottom: none;
+}
+
+.admin-payload-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.admin-note-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.admin-field-notes {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.admin-raw-details {
+  margin-top: 4px;
+}
+
+.admin-raw-details summary {
+  cursor: pointer;
+  color: var(--blue-700);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.admin-json {
+  margin: 6px 0 0;
+  padding: 10px;
+  max-height: 260px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.45;
+  background: #0f1c30;
+  color: #e6eefb;
+  border-radius: var(--radius-sm);
+}
+
+.admin-value-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.admin-value-empty {
+  color: var(--muted);
+}
+
+.admin-image-links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.admin-image-links a {
+  color: var(--blue-700);
+  font-weight: 600;
+}
+
+.admin-group-switch {
+  margin: 0;
+}
+
+.admin-conflicts-summary {
+  margin: 0;
+}
+
+.admin-conflict-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.admin-conflict-group-title {
+  margin: 0;
+  font-size: 17px;
+}
+
+.admin-conflict {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.admin-conflict + .admin-conflict {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.admin-conflict-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.admin-conflict-team {
+  font-size: 16px;
+}
+
+.admin-conflict-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: #fbfcff;
+}
+
+.admin-conflict-field-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.admin-conflict-field-title {
+  margin: 0;
+  font-size: 15px;
+}
+
+.admin-conflict-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.admin-conflict-option {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  cursor: pointer;
+}
+
+.admin-conflict-option:hover {
+  border-color: var(--blue-700);
+  background: var(--blue-050);
+}
+
+.admin-conflict-option:focus-visible {
+  outline: 3px solid var(--blue-100);
+  border-color: var(--blue-700);
+}
+
+.admin-conflict-option.is-busy {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.admin-conflict-option-value {
+  min-width: 0;
+}
+
+.admin-conflict-option-value .draw-zoom {
+  display: none;
+}
+
+.admin-conflict-option-value .draw-canvas-box {
+  max-width: 280px;
+  margin: 0;
+}
+
+.admin-conflict-option-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.admin-option-count {
+  font-weight: 700;
+  color: var(--blue-800);
+}
+
+.admin-option-submitters {
+  word-break: break-word;
+}
+
+.admin-option-pick {
+  margin-left: auto;
+  color: var(--blue-700);
+  font-weight: 600;
+}
+
+.admin-verdict-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid #9ed4b1;
+  border-radius: var(--radius-sm);
+  background: var(--ok-bg);
+}
+
+.admin-verdict-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.admin-verdict-value .draw-canvas-box {
+  max-width: 320px;
+  margin: 0;
+}
+
+.admin-verdict-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.admin-custom-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--blue-100);
+  border-radius: var(--radius-sm);
+  background: var(--blue-050);
+}
+
+.admin-custom-title {
+  margin: 0;
+  font-size: 14px;
+}
+
+.admin-custom-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.admin-custom-unsupported {
+  margin: 0;
+  color: var(--danger);
+}
+
+.admin-conflict-others {
+  display: flex;
+}
+
+.admin-dot-sets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.admin-dot-set {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 0 1 240px;
+  width: 100%;
+  max-width: 280px;
+}
+
+.admin-dot-set .draw-canvas-box {
+  max-width: 100%;
+  margin: 0;
+}
+
+.admin-dot-caption {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.admin-path-sets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.admin-path-set {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 180px;
+  max-width: 100%;
+}
+
+.admin-path-preview {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1 / 1;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: #eef3fa;
+}
+
+.draw-canvas.is-readonly {
+  cursor: default;
+}
+
+/* 备忘录：管理员编辑/删除 */
+.memo-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.memo-edit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.memo-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* 报告/战术简报：已裁决字段 */
+.tactic-verdict-value {
+  display: block;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.tactic-verdict-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+@media (max-width: 640px) {
+  .admin-panel-actions {
+    width: 100%;
+  }
+
+  .admin-option-pick {
+    margin-left: 0;
+  }
+
+  .admin-filters .admin-form-field {
+    max-width: none;
+  }
+}

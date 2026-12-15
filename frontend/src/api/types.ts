@@ -363,6 +363,8 @@ export interface TacticOpponent {
   auto_paths?: PathValue[];
   photos?: TacticImageItem[];
   notes?: TacticNotes;
+  /** 管理员已裁决的字段（已裁决的字段不再出现在 conflicts 里，或已被裁决值覆盖）。 */
+  verdicts?: TacticVerdict[];
 }
 
 /** 我方队号与同场队伍的关系：self=我方，ally=同盟（同色），opponent=对手（异色）。 */
@@ -593,6 +595,10 @@ export interface ReportTeam {
   matches?: ReportTeamMatch[];
   aggregate?: ReportTeamAggregate | null;
   field_conflicts?: Record<string, unknown> | null;
+  /** 管理员已裁决的字段（后端独立 JSON 存储，不动数据库）。 */
+  verdicts?: TacticVerdict[];
+  /** 已裁决字段 key 列表（可选，后端可能只给这个）。 */
+  verdict_fields?: string[];
   [key: string]: unknown;
 }
 
@@ -686,5 +692,126 @@ export interface HealthResponse {
   game?: string;
   config_ver?: string;
   clock_drift_seconds?: number;
+  [key: string]: unknown;
+}
+
+/* ------------------------------------------------------------------ */
+/* 管理员后台（队员管理 / 填写日志 / 冲突裁决）                          */
+/* ------------------------------------------------------------------ */
+
+/** 队员身份（含管理员 key="admin"）。 */
+export interface AdminMember {
+  key: string;
+  name: string;
+  code: string;
+  is_admin?: boolean;
+}
+
+export interface AdminMemberList {
+  items: AdminMember[];
+}
+
+export interface AdminMemberResponse {
+  member: AdminMember;
+}
+
+/** 表单填写日志的一条记录。 */
+export interface AdminSubmissionItem {
+  id: number;
+  created_at: string;
+  form_type: string;
+  team_key: string | null;
+  team_name?: string | null;
+  match_label?: string | null;
+  submitter?: string | null;
+  is_superseded?: boolean | number;
+  payload?: Record<string, unknown> | null;
+  field_notes?: FieldNotes | null;
+}
+
+export interface AdminSubmissionsResponse {
+  items: AdminSubmissionItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface AdminSubmissionsQuery {
+  submitter?: string;
+  match_label?: string;
+  team_key?: string;
+  form_type?: string;
+  limit?: number;
+  offset?: number;
+}
+
+/** 冲突字段的一个候选值。 */
+export interface ConflictOption {
+  value: unknown;
+  count: number;
+  submitters?: string[];
+}
+
+/** 管理员裁决。value 与字段类型一致（tap_dots 为 {points} 等）。 */
+export interface ConflictVerdict {
+  value: unknown;
+  custom?: boolean;
+  decided_by?: string | null;
+  decided_at?: string | null;
+}
+
+export interface ConflictField {
+  field: string;
+  label?: string | null;
+  type: string;
+  options?: ConflictOption[];
+  merged?: boolean;
+  verdict?: ConflictVerdict | null;
+}
+
+export interface ConflictItem {
+  team_key: string;
+  team_name?: string | null;
+  form_type: string;
+  match_label?: string | null;
+  fields: ConflictField[];
+}
+
+export interface ConflictGroup {
+  key: string;
+  title: string;
+  conflicts: ConflictItem[];
+}
+
+export interface ConflictListResponse {
+  group_by: 'team' | 'match' | string;
+  total_conflicts: number;
+  groups: ConflictGroup[];
+}
+
+export interface VerdictBody {
+  team_key: string;
+  form_type: string;
+  match_label?: string | null;
+  field: string;
+  value: unknown;
+  custom?: boolean;
+}
+
+/** PUT /admin/verdicts 的返回（后端可能附带裁决记录）。 */
+export interface VerdictResult {
+  ok?: boolean;
+  verdict?: ConflictVerdict;
+  [key: string]: unknown;
+}
+
+/** 报告/战术简报里的已裁决字段。 */
+export interface TacticVerdict {
+  field: string;
+  label?: string | null;
+  value: unknown;
+  custom?: boolean;
+  decided_by?: string | null;
+  decided_at?: string | null;
   [key: string]: unknown;
 }

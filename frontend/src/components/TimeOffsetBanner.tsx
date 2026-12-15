@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getHealth } from '../api/client';
+import { isAdmin } from '../lib/auth';
 
 const POLL_MS = 30_000;
 
@@ -36,12 +37,21 @@ export function TimeOffsetBanner() {
   const hours = Math.floor(abs / 3600);
   const minutes = Math.floor((abs % 3600) / 60);
 
+  const admin = isAdmin();
+
   return (
     <div className="time-offset-banner" role="alert">
       演练时间偏移生效中：服务器时间 = 真实时间 {sign}
-      {hours} 小时 {minutes} 分。比赛日请到
-      <Link to="/admin">后台维护 → 时间偏移</Link>
-      点「清零」。
+      {hours} 小时 {minutes} 分。
+      {admin ? (
+        <>
+          比赛日请到
+          <Link to="/admin">后台维护 → 时间偏移</Link>
+          点「清零」。
+        </>
+      ) : (
+        <>比赛日请让管理员到后台把时间偏移清零。</>
+      )}
     </div>
   );
 }

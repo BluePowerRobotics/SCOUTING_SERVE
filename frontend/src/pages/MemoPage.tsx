@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { createMemo, deleteMemo, getMemos } from '../api/client';
+import { createMemo, deleteMemo, getMemos, updateMemo } from '../api/client';
 import type { MemoItem } from '../api/types';
 import { PageShell } from '../components/PageShell';
 import { EmptyBlock, ErrorBlock, LoadingBlock } from '../components/StateBlocks';
+import { isAdmin } from '../lib/auth';
 import { toUserMessage } from '../lib/fields';
 import { useMember } from '../state/member';
 
 /**
  * /memo 队伍备忘录（docs/03 §7）。
  *
- * 语义（D-005）：**只增删、不编辑**，无权限。`team_key` 留空 = 全局备忘，
- * 填了就挂在该队下；列表永远同时显示「全局 + 该队」，因为现场笔记常常是
- * 「这场比赛谁上场」这类跨队信息。
+ * 语义：普通队员**只增**（可新建、不能改删）；管理员可修改/删除（后端同样限定管理员，
+ * 普通队员直接调接口会 403）。`team_key` 留空 = 全局备忘，填了就挂在该队下；列表永远
+ * 同时显示「全局 + 该队」，因为现场笔记常常是「这场比赛谁上场」这类跨队信息。
  *
  * 现场取向：输入框永远在顶部、按钮 >= 44px、提交失败保留已输入文字，
  * 不用弹窗（看台上单手操作，弹窗容易点丢）。
@@ -20,6 +21,7 @@ const BODY_MAX = 2000;
 
 export function MemoPage() {
   const { member } = useMember();
+  const admin = isAdmin();
   const [items, setItems] = useState<MemoItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -28,6 +30,9 @@ export function MemoPage() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editBody, setEditBody] = useState('');
+  const [savingId, setSavingId] = useState<number | null>(null);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
@@ -77,6 +82,7 @@ export function MemoPage() {
   };
 
   const remove = async (item: MemoItem) => {
+    if (!admin) return;
     const label = item.team_key ? `队伍 ${item.team_key}` : '全局';
     if (!window.confirm(`删除这条${label}备忘？删掉无法恢复。`)) return;
     setDeletingId(item.id);
@@ -85,11 +91,59 @@ export function MemoPage() {
     try {
       await deleteMemo(item.id);
       setItems((previous) => previous.filter((row) => row.id !== item.id));
+      if (editingId === item.id) {
+        setEditingId(null);
+        setEditBody('');
+      }
       setNotice('已删除');
     } catch (err) {
       setError(toUserMessage(err));
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  const startEdit = (item: MemoItem) => {
+    if (!admin) return;
+    setEditingId(item.id);
+    setEditBody(item.body);
+    setNotice('');
+    setError('');
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setEditBody('');
+  };
+
+  const saveEdit = async (item: MemoItem) => {
+    if (!admin || savingId !== null) return;
+    const next = editBody.trim();
+    if (!next) {
+      setError('备忘内容不能为空。');
+      return;
+    }
+    if (next.length > BODY_MAX) {
+      setError(`备忘内容最多 ${BODY_MAX} 字。`);
+      return;
+    }
+    setSavingId(item.id);
+    setError('');
+    setNotice('');
+    try {
+      const updated = await updateMemo(item.id, { body: next });
+      setItems((previous) =>
+        previous.map((row) =>
+          row.id === item.id ? { ...row, ...updated, body: updated?.body ?? next } : row,
+        ),
+      );
+      setEditingId(null);
+      setEditBody('');
+      setNotice('已修改');
+    } catch (err) {
+      setError(toUserMessage(err));
+    } finally {
+      setSavingId(null);
     }
   };
 
@@ -101,8 +155,29 @@ export function MemoPage() {
     return { global, mine, others };
   }, [items, teamKey]);
 
+  const groupProps = {
+    admin,
+    editingId,
+    editBody,
+    savingId,
+    deletingId,
+    onEditBody: setEditBody,
+    onStartEdit: startEdit,
+    onCancelEdit: cancelEdit,
+    onSaveEdit: (item: MemoItem) => void saveEdit(item),
+    onDelete: remove,
+  };
+
   return (
-    <PageShell title="队伍备忘录" subtitle="现场笔记 · 只增删不改 · 全局与各队分开记" backTo="/">
+    <PageShell
+      title="队伍备忘录"
+      subtitle={
+        admin
+          ? '现场笔记 · 管理员可修改/删除 · 全局与各队分开记'
+          : '现场笔记 · 可新增；修改/删除仅管理员 · 全局与各队分开记'
+      }
+      backTo="/"
+    >
       <section className="card">
         <div className="field">
           <span className="field-label">记给哪支队伍（留空 = 全局）</span>
@@ -145,6 +220,12 @@ export function MemoPage() {
           {busy ? '保存中…' : '保存备忘'}
         </button>
 
+        {!admin ? (
+          <p className="field-hint" data-testid="memo-admin-hint">
+            备忘提交后不能自行修改或删除；需要更正请找管理员。
+          </p>
+        ) : null}
+
         {notice ? (
           <p className="banner banner-info" role="status" data-testid="memo-notice">
             {notice}
@@ -165,24 +246,12 @@ export function MemoPage() {
           <EmptyBlock message="还没有任何备忘。上面写一条就能存下来。" />
         ) : null}
 
-        {groups.global.length > 0 ? (
-          <MemoGroup title="全局备忘" items={groups.global} deletingId={deletingId} onDelete={remove} />
-        ) : null}
+        {groups.global.length > 0 ? <MemoGroup title="全局备忘" items={groups.global} {...groupProps} /> : null}
         {groups.mine.length > 0 ? (
-          <MemoGroup
-            title={`队伍 ${teamKey.trim()} 的备忘`}
-            items={groups.mine}
-            deletingId={deletingId}
-            onDelete={remove}
-          />
+          <MemoGroup title={`队伍 ${teamKey.trim()} 的备忘`} items={groups.mine} {...groupProps} />
         ) : null}
         {groups.others.length > 0 ? (
-          <MemoGroup
-            title="其他队伍的备忘"
-            items={groups.others}
-            deletingId={deletingId}
-            onDelete={remove}
-          />
+          <MemoGroup title="其他队伍的备忘" items={groups.others} {...groupProps} />
         ) : null}
       </section>
     </PageShell>
@@ -192,34 +261,112 @@ export function MemoPage() {
 interface MemoGroupProps {
   title: string;
   items: MemoItem[];
+  admin: boolean;
+  editingId: number | null;
+  editBody: string;
+  savingId: number | null;
   deletingId: number | null;
+  onEditBody: (value: string) => void;
+  onStartEdit: (item: MemoItem) => void;
+  onCancelEdit: () => void;
+  onSaveEdit: (item: MemoItem) => void;
   onDelete: (item: MemoItem) => void;
 }
 
-function MemoGroup({ title, items, deletingId, onDelete }: MemoGroupProps) {
+function MemoGroup({
+  title,
+  items,
+  admin,
+  editingId,
+  editBody,
+  savingId,
+  deletingId,
+  onEditBody,
+  onStartEdit,
+  onCancelEdit,
+  onSaveEdit,
+  onDelete,
+}: MemoGroupProps) {
   return (
     <div className="memo-group">
       <h3 className="memo-group-title">{title}</h3>
       <ul className="memo-list">
-        {items.map((item) => (
-          <li className="memo-item" key={item.id} data-testid={`memo-item-${item.id}`}>
-            <p className="memo-body">{item.body}</p>
-            <div className="memo-meta">
-              <span>
-                {item.created_by} · {formatMemoTime(item.created_at)}
-                {item.team_key ? ` · 队伍 ${item.team_key}` : ''}
-              </span>
-              <button
-                type="button"
-                className="btn btn-secondary btn-small"
-                onClick={() => onDelete(item)}
-                disabled={deletingId === item.id}
-              >
-                {deletingId === item.id ? '删除中…' : '删除'}
-              </button>
-            </div>
-          </li>
-        ))}
+        {items.map((item) => {
+          const editing = editingId === item.id;
+          const trimmedEdit = editBody.trim();
+          const canSaveEdit =
+            trimmedEdit.length > 0 && trimmedEdit.length <= BODY_MAX && savingId === null;
+          return (
+            <li className="memo-item" key={item.id} data-testid={`memo-item-${item.id}`}>
+              {editing ? (
+                <div className="memo-edit">
+                  <textarea
+                    className="text-input text-area"
+                    rows={4}
+                    maxLength={BODY_MAX}
+                    value={editBody}
+                    onChange={(event) => onEditBody(event.target.value)}
+                    data-testid={`memo-edit-body-${item.id}`}
+                    aria-label="修改备忘内容"
+                  />
+                  <p className={`char-count${trimmedEdit.length > BODY_MAX * 0.9 ? ' is-near' : ''}`}>
+                    {trimmedEdit.length} / {BODY_MAX}
+                  </p>
+                  <div className="memo-edit-actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-small"
+                      onClick={() => onSaveEdit(item)}
+                      disabled={!canSaveEdit}
+                      data-testid={`memo-edit-save-${item.id}`}
+                    >
+                      {savingId === item.id ? '保存中…' : '保存修改'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-small"
+                      onClick={onCancelEdit}
+                      disabled={savingId === item.id}
+                      data-testid={`memo-edit-cancel-${item.id}`}
+                    >
+                      取消
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <p className="memo-body">{item.body}</p>
+              )}
+              <div className="memo-meta">
+                <span>
+                  {item.created_by} · {formatMemoTime(item.created_at)}
+                  {item.team_key ? ` · 队伍 ${item.team_key}` : ''}
+                </span>
+                {admin && !editing ? (
+                  <span className="memo-actions">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-small"
+                      onClick={() => onStartEdit(item)}
+                      disabled={deletingId === item.id}
+                      data-testid={`memo-edit-${item.id}`}
+                    >
+                      编辑
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-small"
+                      onClick={() => onDelete(item)}
+                      disabled={deletingId === item.id}
+                      data-testid={`memo-delete-${item.id}`}
+                    >
+                      {deletingId === item.id ? '删除中…' : '删除'}
+                    </button>
+                  </span>
+                ) : null}
+              </div>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );

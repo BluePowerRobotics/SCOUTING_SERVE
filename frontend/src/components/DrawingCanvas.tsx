@@ -30,6 +30,8 @@ interface DrawingCanvasProps {
   /** 当前线最多点数 */
   maxPoints: number;
   ariaLabel: string;
+  /** 只读展示（管理员裁决里看各热区图/候选点集，不能改点）。 */
+  readOnly?: boolean;
 }
 
 /**
@@ -42,6 +44,7 @@ export function DrawingCanvas({
   onChange,
   maxPoints,
   ariaLabel,
+  readOnly = false,
 }: DrawingCanvasProps) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -182,6 +185,7 @@ export function DrawingCanvas({
   );
 
   const handlePointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (readOnly) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     event.preventDefault();
     const point = eventToNorm(event);
@@ -209,6 +213,7 @@ export function DrawingCanvas({
   };
 
   const handlePointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (readOnly) return;
     const drag = dragRef.current;
     if (!drag) return;
     event.preventDefault();
@@ -259,23 +264,28 @@ export function DrawingCanvas({
       >
         <canvas
           ref={canvasRef}
-          className="draw-canvas"
+          className={`draw-canvas${readOnly ? ' is-readonly' : ''}`}
           data-testid="draw-canvas"
           role="application"
           aria-label={ariaLabel}
-          tabIndex={0}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={endDrag}
-          onPointerCancel={endDrag}
+          aria-readonly={readOnly || undefined}
+          tabIndex={readOnly ? -1 : 0}
+          onPointerDown={readOnly ? undefined : handlePointerDown}
+          onPointerMove={readOnly ? undefined : handlePointerMove}
+          onPointerUp={readOnly ? undefined : endDrag}
+          onPointerCancel={readOnly ? undefined : endDrag}
           onContextMenu={(event) => event.preventDefault()}
         />
         {bgState === 'failed' ? (
           <span className="draw-badge">底图未加载 · 已用网格代替</span>
         ) : null}
-        {notice ? <span className="draw-notice">{notice}</span> : null}
+        {notice && !readOnly ? <span className="draw-notice">{notice}</span> : null}
       </div>
-      <p className="draw-tip">点一下加一个点，编号就是顺序；按住点可以拖动微调。坐标按场地比例保存，换手机也不会偏。</p>
+      {readOnly ? (
+        <p className="draw-tip">只读热区图：编号就是打点顺序，坐标按场地比例保存。</p>
+      ) : (
+        <p className="draw-tip">点一下加一个点，编号就是顺序；按住点可以拖动微调。坐标按场地比例保存，换手机也不会偏。</p>
+      )}
     </div>
   );
 }

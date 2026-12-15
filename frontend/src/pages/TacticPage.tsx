@@ -15,6 +15,7 @@ import type {
 } from '../api/types';
 import { PageShell } from '../components/PageShell';
 import { ErrorBlock, LoadingBlock } from '../components/StateBlocks';
+import { isAdmin } from '../lib/auth';
 import { toUserMessage } from '../lib/fields';
 import { assetUrl, thumbUrlOf } from '../lib/media';
 import {
@@ -414,8 +415,14 @@ export function TacticPage() {
               </section>
             ) : (
               <div className="empty-block">
-                下一场对手资料还没入库。先填一张赛中观察（或赛前观察），或去{' '}
-                <Link to="/admin">/admin</Link> 检查队伍和赛程。
+                下一场对手资料还没入库。先填一张赛中观察（或赛前观察）
+                {isAdmin() ? (
+                  <>
+                    ，或去 <Link to="/admin">/admin</Link> 检查队伍和赛程。
+                  </>
+                ) : (
+                  '；队伍和赛程由管理员在后台维护。'
+                )}
               </div>
             )}
 
@@ -453,7 +460,13 @@ export function TacticPage() {
               {data.note?.trim() || '没有找到我方的下一场比赛。'}
             </p>
             <p className="tactic-empty-help">
-              去 <Link to="/admin">/admin</Link> 导入赛程，或检查我方队号；设置好后回本页点「刷新」。
+              {isAdmin() ? (
+                <>
+                  去 <Link to="/admin">/admin</Link> 导入赛程，或检查我方队号；设置好后回本页点「刷新」。
+                </>
+              ) : (
+                <>请让管理员到后台导入赛程或检查我方队号；设置好后回本页点「刷新」。</>
+              )}
             </p>
           </section>
         )
@@ -722,9 +735,14 @@ function OpponentCard({
     }
     return true;
   });
-  const conflicts = Array.isArray(opponent.conflicts) ? opponent.conflicts : [];
+  const verdicts = Array.isArray(opponent.verdicts) ? opponent.verdicts : [];
+  const verdictFieldSet = new Set(verdicts.map((verdict) => verdict.field));
+  const allConflicts = Array.isArray(opponent.conflicts) ? opponent.conflicts : [];
+  // 已裁决字段以管理员裁决为准：后端通常已从 conflicts 移除，这里再兜底过滤一次。
+  const conflicts = allConflicts.filter((conflict) => !verdictFieldSet.has(conflict.field));
   const outOfRangeConflicts = numberOrNull(opponent.out_of_range_conflicts) ?? 0;
-  const conflictsTotal = numberOrNull(opponent.conflicts_total) ?? conflicts.length;
+  const conflictsTotal =
+    numberOrNull(opponent.conflicts_total) ?? (Array.isArray(opponent.conflicts) ? opponent.conflicts.length : conflicts.length);
   const hiddenConflicts = Math.max(0, conflictsTotal - conflicts.length);
   const photos: TacticImageItem[] =
     Array.isArray(opponent.image_items) && opponent.image_items.length
@@ -762,6 +780,7 @@ function OpponentCard({
     profileEntries.length > 0 ||
     fieldPhotos.length > 0 ||
     conflicts.length > 0 ||
+    verdicts.length > 0 ||
     summaries.length > 0 ||
     Boolean(notes.summary?.trim()) ||
     noteEntries.length > 0;
@@ -957,7 +976,7 @@ function OpponentCard({
 
       {hasExtras ? (
         <details className="tactic-extras">
-          <summary>附加信息（场下档案 · 现场照片 · 冲突 · 现场一句话）</summary>
+          <summary>附加信息（场下档案 · 现场照片 · 冲突 · 裁决 · 现场一句话）</summary>
           <div className="tactic-extras-body">
             {notes.summary?.trim() ? (
               <section className="tactic-block" aria-labelledby={`note-${opponent.team_key}`}>
@@ -1068,6 +1087,32 @@ function OpponentCard({
                     );
                   })}
                 </div>
+              </section>
+            ) : null}
+            {verdicts.length ? (
+              <section
+                className="tactic-block tactic-verdicts"
+                data-testid={`tactic-verdicts-${opponent.team_key}`}
+              >
+                <h4>管理员裁决（已裁决字段）</h4>
+                <dl className="tactic-profile">
+                  {verdicts.map((verdict, index) => (
+                    <div className="tactic-profile-row" key={`${verdict.field}-${index}`}>
+                      <dt>{verdict.label || fieldLabel(fieldMap, verdict.field)}</dt>
+                      <dd>
+                        <span className="tactic-verdict-value">
+                          {formatVerdictValue(verdict.field, verdict.value, fieldMap)}
+                        </span>
+                        <span className="tactic-verdict-meta">
+                          <span className="badge badge-ally">已裁决</span>
+                          {verdict.custom ? '（管理员手填）' : ''}
+                          {verdict.decided_by ? ` · 裁决人：${verdict.decided_by}` : ''}
+                          {verdict.decided_at ? ` · ${formatVerdictTime(verdict.decided_at)}` : ''}
+                        </span>
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
               </section>
             ) : null}
             {conflicts.length ? (
@@ -1246,6 +1291,37 @@ function PathFigure({
       </figcaption>
     </figure>
   );
+}
+
+/** 裁决值展示：tap_dots 这类对象值给一个人话摘要，其余复用档案值格式化。 */
+function formatVerdictValue(
+  key: string,
+  value: unknown,
+  fieldMap: Map<string, FieldDef>,
+): string {
+  const field = fieldMap.get(key);
+  if (
+    value &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    (field?.type === 'tap_dots' || 'points' in (value as Record<string, unknown>))
+  ) {
+    const points = (value as { points?: unknown }).points;
+    if (Array.isArray(points)) return `热区/点集 ${points.length} 个点（按裁决覆盖）`;
+  }
+  return formatProfileValue(key, value, fieldMap);
+}
+
+function formatVerdictTime(raw: string): string {
+  if (!raw) return '';
+  const normalized = raw.includes('T') ? raw : raw.replace(' ', 'T');
+  const withZone = /[zZ]|[+-]\d{2}:?\d{2}$/.test(normalized) ? normalized : `${normalized}Z`;
+  const date = new Date(withZone);
+  if (Number.isNaN(date.getTime())) return raw;
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(
+    date.getHours(),
+  )}:${pad(date.getMinutes())}`;
 }
 
 function formatConflictValues(

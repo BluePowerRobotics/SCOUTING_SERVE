@@ -837,6 +837,10 @@ function TeamDrawer({
     () => Object.entries(data?.field_conflicts ?? {}),
     [data],
   );
+  const verdicts = useMemo(
+    () => (Array.isArray(data?.verdicts) ? data.verdicts : []),
+    [data],
+  );
 
   const metrics: Array<{ label: string; value: string; n: number | null }> = [
     { label: '自动稳定', value: formatReportNumber(aggregate?.auto_stability), n: num(aggregate?.auto_stability_n) },
@@ -1012,6 +1016,31 @@ function TeamDrawer({
                   <p className="field-hint">还没有逐场记录。</p>
                 )}
               </section>
+
+              {verdicts.length ? (
+                <section
+                  className="rpt-detail-block rpt-detail-verdicts"
+                  data-testid="report-team-verdicts"
+                >
+                  <h3>管理员裁决</h3>
+                  <dl className="rpt-notes">
+                    {verdicts.map((verdict, index) => (
+                      <div key={`${verdict.field}-${index}`}>
+                        <dt>{verdict.label || fieldLabel(fieldMap, verdict.field)}</dt>
+                        <dd>
+                          {formatPayloadValue(verdict.value)}
+                          <span className="tactic-verdict-meta">
+                            <span className="badge badge-ally">已裁决</span>
+                            {verdict.custom ? '（管理员手填）' : ''}
+                            {verdict.decided_by ? ` · 裁决人：${verdict.decided_by}` : ''}
+                            {verdict.decided_at ? ` · ${formatDateTime(verdict.decided_at)}` : ''}
+                          </span>
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </section>
+              ) : null}
 
               {conflictEntries.length ? (
                 <section className="rpt-detail-block rpt-detail-conflict">

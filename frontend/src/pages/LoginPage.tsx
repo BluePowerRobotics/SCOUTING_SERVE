@@ -1,6 +1,7 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { ApiError, login } from '../api/client';
-import { saveAuth } from '../lib/auth';
+import { isAdmin, saveAuth } from '../lib/auth';
 
 /**
  * 登录页（D-122 / D-154）：一个输入框，输公共口令或本人的队员码，换 1 小时令牌。
@@ -11,6 +12,7 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const navigate = useNavigate();
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -27,6 +29,10 @@ export function LoginPage() {
       // 存完令牌立刻清空输入框，口令/码不留在页面状态里
       saveAuth(result.token, result.expires_in, result.member ?? null);
       setPassword('');
+      // 管理员口令登录：直接进管理员后台；普通队员保持原来的首页行为。
+      if (result.member?.key === 'admin' || isAdmin()) {
+        navigate('/admin', { replace: true });
+      }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : '登录失败，请重试。');
       setPassword('');

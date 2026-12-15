@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { OfflineBanner } from './components/OfflineBanner';
 import { TimeOffsetBanner } from './components/TimeOffsetBanner';
-import { AUTH_EVENT, isLoggedIn } from './lib/auth';
+import { AUTH_EVENT, isAdmin, isLoggedIn } from './lib/auth';
 import { AdminPage } from './pages/AdminPage';
 import { FormPage, type FormType } from './pages/FormPage';
 import { HomePage } from './pages/HomePage';
@@ -38,7 +38,8 @@ export function App() {
               <Route path="/tactic" element={<TacticPage />} />
               <Route path="/teams" element={<TeamsPage />} />
               <Route path="/memo" element={<MemoPage />} />
-              <Route path="/admin" element={<AdminPage />} />
+              {/* 管理员后台仅管理员可用：普通队员访问直接送回首页，不渲染后台。 */}
+              <Route path="/admin" element={<AdminRoute />} />
               <Route path="*" element={<NotFoundPage />} />
             </Routes>
           </ErrorBoundary>
@@ -71,4 +72,12 @@ function AuthGate({ children }: { children: ReactNode }) {
   }, []);
 
   return authed ? <>{children}</> : <LoginPage />;
+}
+
+/**
+ * 管理员路由守卫：在渲染时判断身份（而不是在 App 首次渲染时固化），
+ * 这样管理员在登录页登录后跳转 /admin 时能立刻进入后台；普通队员被送回首页。
+ */
+function AdminRoute() {
+  return isAdmin() ? <AdminPage /> : <Navigate to="/" replace />;
 }

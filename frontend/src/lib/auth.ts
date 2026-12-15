@@ -89,3 +89,8 @@ export function authHeaders(): Record<string, string> {
 export function getAuthMember(): Identity | null {
   return loadAuth()?.member ?? null;
 }
+
+/** 当前登录身份是否是管理员（管理员账号的登录码 key 固定为 "admin"）。 */
+export function isAdmin(): boolean {
+  return getAuthMember()?.key === 'admin';
+}

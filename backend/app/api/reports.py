@@ -29,6 +29,7 @@ from fastapi.responses import Response
 from ..core.errors import ApiError
 from ..core.timeutil import to_local_iso, utc_now
 from ..core.validation import extract_path_list, extract_points
+from ..core.verdicts import load_verdicts, newest_by_field, public_verdict, verdicts_for_team
 from ..db.connection import transaction
 from ..db.repo import (
     all_picks,
@@ -583,6 +584,19 @@ def team_report(
         profile_edited_by = latest_edit_by(conn, profile_id) or profile_row["submitter"]
         profile_updated_at = to_local_iso(profile_row["updated_at"])
 
+    # 管理员裁决（docs/03 §12.6）：只读 data/verdicts.json，不碰数据库。
+    # 单队档案的 profile 字段按「off_field + match_label 为空」的裁决覆盖；同一字段有多条裁决时
+    # 取 decided_at 最新的一条（newest_by_field 的固定口径）。
+    store = get_ctx(request).config
+    verdict_items = load_verdicts()
+    team_verdicts = verdicts_for_team(verdict_items, key)
+    off_newest = newest_by_field(
+        verdict_items, team_key=key, form_type="off_field", only_null_match=True
+    )
+    for field_key, verdict in off_newest.items():
+        profile[field_key] = verdict["value"]
+    verdict_fields = sorted(off_newest)
+
     image_rows = team_visible_images(conn, key)
     image_items = [attachment_dict(row) for row in image_rows]
 
@@ -657,6 +671,9 @@ def team_report(
         "profile_id": profile_id,
         "profile_updated_at": profile_updated_at,
         "profile_edited_by": profile_edited_by,
+        # 管理员裁决：该队全部裁决记录 + 本次覆盖进 profile 的字段列表。
+        "verdicts": _verdicts_public(team_verdicts, store),
+        "verdict_fields": verdict_fields,
         "matches": matches,
         "aggregate": {
             "matches_seen": len(matches),
@@ -690,6 +707,24 @@ def _tap_list(value: Any) -> list[dict[str, Any]]:
 def _tap_list_of(value: Any) -> list[dict[str, Any]]:
     """把已合并的点集 ``[[x,y],...]`` 包成契约数组形状。"""
     return [{"points": value}] if value else []
+
+
+def _verdict_label(store: Any, form_type: str, field_key: str) -> str:
+    """裁决记录里的字段中文名（forms.json 的 label）；查不到时回落字段 key。"""
+    if store is None:
+        return field_key
+    field_def = store.fields(form_type).get(field_key) or {}
+    return str(field_def.get("label") or field_key)
+
+
+def _verdicts_public(items: Iterable[dict[str, Any]], store: Any) -> list[dict[str, Any]]:
+    """裁决记录对外形状：public_verdict 的 8 个字段 + label（供前端直接展示）。"""
+    result: list[dict[str, Any]] = []
+    for item in items:
+        out = public_verdict(item)
+        out["label"] = _verdict_label(store, item["form_type"], item["field"])
+        result.append(out)
+    return result
 
 
 def _picks_of(rows: list[sqlite3.Row]) -> list[dict[str, Any]]:
@@ -743,6 +778,7 @@ def _opponent_payload(
     bounds: dict[str, tuple[float | None, float | None]] | None = None,
     *,
     is_ally: bool = False,
+    store: Any = None,
 ) -> dict[str, Any]:
     team_row = conn.execute("SELECT * FROM team WHERE team_key = ?", (team_key,)).fetchone()
     rows = _on_field_rows(conn, team_key)
@@ -750,6 +786,16 @@ def _opponent_payload(
     rp_row = team_rp(conn, team_key)
     derived = _derived(rows, bounds, float(rp_row["rp"]) if rp_row is not None else None)
     image_items = [attachment_dict(row) for row in team_visible_images(conn, team_key, limit=6)]
+
+    # 管理员裁决（docs/03 §12.6）：只读 data/verdicts.json，不碰数据库。
+    # - on_field 冲突聚合了该队全部场次；同一字段只要存在裁决（多场次取 decided_at 最新）就整条移除。
+    # - 热区/防守点用最新 on_field 裁决值覆盖；off_field 档案字段用「场次为空」的最新裁决覆盖。
+    verdict_items = load_verdicts()
+    team_verdicts = verdicts_for_team(verdict_items, team_key)
+    on_newest = newest_by_field(verdict_items, team_key=team_key, form_type="on_field")
+    off_newest = newest_by_field(
+        verdict_items, team_key=team_key, form_type="off_field", only_null_match=True
+    )
 
     paths: list[dict[str, Any]] = []
     # 同一条答卷里可能塞了多条路径（每个路径字段都是数组），按 (match_label, submitter, 点集指纹)
@@ -797,6 +843,8 @@ def _opponent_payload(
     raw_conflicts = field_conflicts(
         [{"payload": payload_of(row), "submitter": row["submitter"]} for row in rows]
     )
+    # 已裁决字段不再出现在 conflicts（conflicts_total 同步调整）；未裁决的照旧。
+    raw_conflicts = [item for item in raw_conflicts if item["field"] not in on_newest]
     # 「一句话总结」是全场信息密度最高的字段，但它在 CONFLICT_EXCLUDE 里（自由文本不该比冲突），
     # 于是从来没有进过简报。这里单独收一遍：同一个人重复填同一句只算一票。
     summary_buckets: dict[str, list[str]] = {}
@@ -856,6 +904,24 @@ def _opponent_payload(
         (team_key,),
     ).fetchone()
 
+    # 已裁决字段覆盖热区/防守点：输出形状与旧 tap_dots 数组一致（[{"points":[...]}]）。
+    def _hot_or_merged(field_key: str, point_fields: tuple[str, ...]) -> list[dict[str, Any]]:
+        verdict = on_newest.get(field_key)
+        if verdict is not None:
+            return _tap_list(verdict["value"])
+        return _tap_list_of(_merge_points(rows, point_fields))
+
+    # off_field 裁决覆盖档案字段（仍保留旧键与结构）；drivetrain 顶层字段同步覆盖。
+    profile_payload = payload_of(profile_row) if profile_row is not None else {}
+    for field_key, verdict in off_newest.items():
+        profile_payload[field_key] = verdict["value"]
+    drivetrain = _drivetrain(conn, team_key)
+    verdict_drivetrain = off_newest.get("drivetrain")
+    if verdict_drivetrain is not None and isinstance(verdict_drivetrain["value"], str):
+        text = verdict_drivetrain["value"].strip()
+        if text:
+            drivetrain = text
+
     return {
         "team_key": team_key,
         "team_name": team_row["team_name"] if team_row else None,
@@ -890,7 +956,7 @@ def _opponent_payload(
         "tap_points_total": tap_points_total,
         "conflicts_total": conflicts_total,
         "summaries_total": len(summary_buckets),
-        "profile": payload_of(profile_row) if profile_row is not None else {},
+        "profile": profile_payload,
         # ---- v0.2 新增（契约 §10.6）----
         "picks": _picks_of(rows),
         "flower_rate": _round(flower_rate, 3),
@@ -898,10 +964,11 @@ def _opponent_payload(
         "collision_score": derived["collision_score"],
         "collision_symptoms": symptoms,
         # 契约 §10.6：tap_dots 一律数组形状（[{"points":[...]}]），空则 []。
-        "defense_points": _tap_list_of(_merge_points(rows, ("defense_points",))),
+        # 已裁决时用裁决值覆盖（见 _hot_or_merged）。
+        "defense_points": _hot_or_merged("defense_points", ("defense_points",)),
         "hot_zones": {
-            "pollen": _tap_list_of(_merge_points(rows, ("pollen_zone_dots",))),
-            "nectar": _tap_list_of(_merge_points(rows, ("nectar_zone_dots",))),
+            "pollen": _hot_or_merged("pollen_zone_dots", ("pollen_zone_dots",)),
+            "nectar": _hot_or_merged("nectar_zone_dots", ("nectar_zone_dots",)),
         },
         # D-141：自动路线标注发射点还没做，恒空数组（TODO(自动路线标注发射点)）。
         "auto_launch_zones": [],
@@ -919,7 +986,9 @@ def _opponent_payload(
         "last60_flower_rate": derived["last60_flower_rate"],
         "record_count": stats["record_count"],
         "photo": _photo(conn, team_key),
-        "drivetrain": _drivetrain(conn, team_key),
+        "drivetrain": drivetrain,
+        # 管理员裁决：该队全部裁决记录（含 label，供战术简报「已裁决」区展示）。
+        "verdicts": _verdicts_public(team_verdicts, store),
         "pick": pick_dict(_pick_row(conn, team_key)),
     }
 
@@ -978,8 +1047,16 @@ def tactic_report(
             "allies": ally_keys,
             "relation": relation,
         },
-        "opponents": [_opponent_payload(conn, key, bounds) for key in opponent_keys],
-        "allies": [_opponent_payload(conn, key, bounds, is_ally=True) for key in ally_keys],
+        "opponents": [
+            _opponent_payload(conn, key, bounds, store=get_ctx(request).config)
+            for key in opponent_keys
+        ],
+        "allies": [
+            _opponent_payload(
+                conn, key, bounds, is_ally=True, store=get_ctx(request).config
+            )
+            for key in ally_keys
+        ],
     }
 
 

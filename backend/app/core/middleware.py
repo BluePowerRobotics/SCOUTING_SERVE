@@ -190,7 +190,10 @@ def _bucket_for(method: str, path: str) -> tuple[str, int, float] | None:
     if path == "/api/auth/login":
         return None
     if path.startswith("/api/admin/"):
-        return "admin", 5, 60.0
+        # 管理员后台（2026-12-15）一次操作会连发多个请求（名单/填写日志/裁决/备份），
+        # 旧的 5 次/分钟会把正常后台操作直接锁死；60 次/60 秒够翻页与连点，
+        # 且后台本身另有 admin 身份守卫，不靠限流当权限。
+        return "admin", 60, 60.0
     if path.startswith("/api/export/"):
         return "export", 3, 60.0
     if path in ("/api/teams/import", "/api/matches/import"):

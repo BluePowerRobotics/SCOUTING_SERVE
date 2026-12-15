@@ -12,7 +12,7 @@ from ..core.errors import ApiError
 from ..db.connection import transaction
 from ..db.repo import match_relation, my_team_keys, next_own_match
 from ..db.rows import match_dict
-from .deps import get_db, page_bounds
+from .deps import get_db, page_bounds, require_admin
 
 router = APIRouter(prefix="/api", tags=["matches"])
 
@@ -88,7 +88,7 @@ def list_matches(
     return payload
 
 
-@router.post("/matches/import")
+@router.post("/matches/import", dependencies=[Depends(require_admin)])
 async def import_matches(
     file: UploadFile = File(..., description="赛程 CSV：match_label,match_no,scheduled_at,red_1,red_2,blue_1,blue_2"),
     conn: sqlite3.Connection = Depends(get_db),

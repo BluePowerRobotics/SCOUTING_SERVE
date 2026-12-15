@@ -31,6 +31,18 @@ def runtime_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 TEST_PASSWORD = "test-pass-19725"
+# 2026-12-15 用户裁决：管理员沿用 admin 账号登录码 ADMIN19725（不另设口令）
+ADMIN_CODE = "ADMIN19725"
+ADMIN_MEMBER = {"key": "admin", "name": "管理员"}
+
+
+def ensure_admin_identity(root: Path) -> None:
+    """保证 identities.json 里有 admin 管理员（不动其他队员的码）。"""
+    from app.core import identities as identities_mod
+
+    records = identities_mod.load_identities()
+    records[ADMIN_MEMBER["key"]] = dict(ADMIN_MEMBER, code=ADMIN_CODE)
+    identities_mod.save_identities(records)
 
 
 @pytest.fixture()
@@ -42,7 +54,17 @@ def auth_setup(runtime_root: Path) -> Path:
     auth_mod.TOKENS.clear()
     ratelimit.LIMITER.reset()
     auth_mod.write_password_hash(TEST_PASSWORD, runtime_root / "data" / "auth.json")
+    ensure_admin_identity(runtime_root)
     return runtime_root
+
+
+@pytest.fixture()
+def admin_headers(client) -> "dict[str, str]":
+    """管理员请求头：用 ADMIN19725 登录（公共口令令牌仍是普通队员）。"""
+    ensure_admin_identity(client.runtime_root)
+    login = client.post("/api/auth/login", json={"password": ADMIN_CODE})
+    assert login.status_code == 200, login.text
+    return {"Authorization": f"Bearer {login.json()['token']}"}
 
 
 @pytest.fixture()
@@ -98,11 +120,20 @@ class Api:
     def __init__(self, client) -> None:
         self.client = client
 
+    # ------------------------------------------------------------------ 管理员
+    def admin_headers(self) -> dict[str, str]:
+        """每次现登录取管理员令牌（admin 码固定 ADMIN19725）。"""
+        ensure_admin_identity(self.client.runtime_root)
+        resp = self.client.post("/api/auth/login", json={"password": ADMIN_CODE})
+        assert resp.status_code == 200, resp.text
+        return {"Authorization": f"Bearer {resp.json()['token']}"}
+
     # ------------------------------------------------------------------ CSV
     def teams_csv(self, text: str):
         return self.client.post(
             "/api/teams/import",
             files={"file": ("teams.csv", text.encode("utf-8-sig"), "text/csv")},
+            headers=self.admin_headers(),
         )
 
     def import_teams(
@@ -119,6 +150,7 @@ class Api:
         return self.client.post(
             "/api/matches/import",
             files={"file": ("matches.csv", "\n".join(lines).encode("utf-8-sig"), "text/csv")},
+            headers=self.admin_headers(),
         )
 
     # ------------------------------------------------------------------ 响应

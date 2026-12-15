@@ -11,7 +11,7 @@ from ..core.csvio import parse_teams_csv
 from ..core.errors import ApiError
 from ..db.connection import transaction
 from ..db.rows import team_dict
-from .deps import get_db, page_bounds, require_team
+from .deps import get_db, page_bounds, require_admin, require_team
 from .schemas import TeamPatch
 
 router = APIRouter(prefix="/api", tags=["teams"])
@@ -53,7 +53,7 @@ def list_teams(
     return {"total": total, "items": [team_dict(row) for row in rows]}
 
 
-@router.post("/teams/import")
+@router.post("/teams/import", dependencies=[Depends(require_admin)])
 async def import_teams(
     file: UploadFile = File(..., description="队伍 CSV：team_number,team_name（city/organization 已废弃，传了也忽略）"),
     conn: sqlite3.Connection = Depends(get_db),

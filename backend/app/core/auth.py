@@ -177,6 +177,24 @@ class TokenStore:
         with self._lock:
             self._tokens.pop(self._key(token), None)
 
+    def revoke_member(self, member_key: str) -> int:
+        """撤销某成员已签发的全部令牌（改码后旧会话立即失效）；返回撤销数量。
+
+        令牌条目里带着登录时的 ``member``（``{"key","name"}``）；公共口令令牌
+        ``member=None`` 不受影响。管理员改队员码时调用，避免「旧码已废、旧令牌还能用」。
+        """
+        if not member_key:
+            return 0
+        with self._lock:
+            revoked = [
+                key
+                for key, (_expires, member) in self._tokens.items()
+                if isinstance(member, dict) and member.get("key") == member_key
+            ]
+            for key in revoked:
+                self._tokens.pop(key, None)
+        return len(revoked)
+
     def clear(self) -> None:
         with self._lock:
             self._tokens.clear()

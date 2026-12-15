@@ -70,6 +70,52 @@ class MemoCreate(BaseModel):
     created_by: str
 
 
+class MemoUpdate(BaseModel):
+    """修改备忘录正文（PATCH /api/memos/{id}，仅管理员）。
+
+    只允许改 body；``team_key`` / ``created_by`` / ``created_at`` 都不动。
+    与 ``MemoCreate`` 同一风格：extra="ignore"，空地/超长由 ``memos._clean_body`` 校验。
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    body: str
+
+
+class MemberCreate(BaseModel):
+    """新增队员（POST /api/admin/members，仅管理员）。密码文字由业务层归一化后再校验。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(max_length=40)
+    code: str = Field(max_length=64)
+
+
+class MemberUpdate(BaseModel):
+    """管理员手输改队员登录码（PATCH /api/admin/members/{key}，仅管理员）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    code: str = Field(max_length=64)
+
+
+class VerdictSet(BaseModel):
+    """写入/改判一条冲突裁决（PUT /api/admin/verdicts，仅管理员）。
+
+    ``value`` 的类型由 forms.json 字段定义决定，业务层用现有 validation 机制校验；
+    未知 body 字段按现有风格拒绝 400（extra="forbid"）。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    team_key: str
+    form_type: str
+    match_label: str | None = None
+    field: str
+    value: Any
+    custom: bool = False
+
+
 class ReloadResult(BaseModel):
     ok: bool
     config_ver: str

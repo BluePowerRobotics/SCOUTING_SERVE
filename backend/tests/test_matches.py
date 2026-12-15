@@ -105,10 +105,11 @@ def test_list_matches_status_filter(api, client):
     assert bad.json()["error"]["field"] == "status"
 
 
-def test_import_matches_empty_file(api):
+def test_import_matches_empty_file(api, admin_headers):
     resp = api.client.post(
         "/api/matches/import",
         files={"file": ("matches.csv", b"", "text/csv")},
+        headers=admin_headers,
     )
     assert resp.status_code == 400
     assert resp.json()["error"]["code"] == "CSV_INVALID"

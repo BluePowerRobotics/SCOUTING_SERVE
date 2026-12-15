@@ -32,6 +32,18 @@ def current_member(request: Request) -> dict[str, str] | None:
     return member if isinstance(member, dict) else None
 
 
+def require_admin(request: Request) -> dict[str, str]:
+    """管理员守卫（2026-12-15 用户裁决）：只有 ``member.key == "admin"`` 的登录身份能进后台。
+
+    公共口令（``member=None``）与普通队员码都算普通队员：403 ``FORBIDDEN``。
+    管理员沿用 ``data/identities.json`` 里 ``key="admin"`` 的登录码，不另设口令。
+    """
+    member = current_member(request)
+    if member is None or member.get("key") != "admin":
+        raise ApiError(403, "FORBIDDEN", "需要管理员权限")
+    return member
+
+
 def get_db(request: Request) -> Iterator[sqlite3.Connection]:
     """FastAPI 依赖：每个请求一条短连接，请求结束即关。"""
     ctx = get_ctx(request)

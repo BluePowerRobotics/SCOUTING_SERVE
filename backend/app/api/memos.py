@@ -1,10 +1,11 @@
 """备忘录接口（D-005 MVP 闭环；表结构见 docs/04 §3 ``memo``）。
 
-三个端点：
+四个端点：
 
-* ``GET    /api/memos?team_key=`` → 列表（不传 = 全部；传 = 该队 + 全局）
-* ``POST   /api/memos``           → 新建
-* ``DELETE /api/memos/{id}``      → 删除
+* ``GET    /api/memos?team_key=`` → 列表（不传 = 全部；传 = 该队 + 全局）——登录即可
+* ``POST   /api/memos``           → 新建——登录即可（队员码登录时 created_by 写死为登录人）
+* ``PATCH  /api/memos/{id}``      → 改正文——**仅管理员**（2026-12-15 用户裁决）
+* ``DELETE /api/memos/{id}``      → 删除——**仅管理员**（2026-12-15 用户裁决）
 
 语义要点：
 
@@ -14,7 +15,8 @@
   同规则（去空白非空）。
 - ``created_at`` 由 DB 默认值 ``strftime('%Y-%m-%dT%H:%M:%SZ','now')`` 生成，
   请求体里带了也**忽略**（``MemoCreate`` 的 extra="ignore"）。
-- 不做权限、不做编辑（只增删），见 D-005 与 docs/04 的遗留说明。
+- 改/删仅管理员（``require_admin``，403 ``FORBIDDEN``）；普通队员与公共口令只能
+  看和新增。PATCH 只改 ``body``，``created_by`` / ``created_at`` 保持不变。
 """
 
 from __future__ import annotations
@@ -27,8 +29,8 @@ from fastapi import APIRouter, Depends, Query, Request
 from ..core.errors import ApiError
 from ..core.logging_setup import log_event
 from ..db.connection import transaction
-from .deps import current_member, get_db, require_team
-from .schemas import MemoCreate
+from .deps import current_member, get_db, require_admin, require_team
+from .schemas import MemoCreate, MemoUpdate
 
 router = APIRouter(prefix="/api", tags=["memos"])
 
@@ -116,7 +118,31 @@ def create_memo(
     return memo_dict(row)
 
 
-@router.delete("/memos/{memo_id}")
+@router.patch("/memos/{memo_id}", dependencies=[Depends(require_admin)])
+def update_memo(
+    memo_id: int,
+    body: MemoUpdate,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict[str, Any]:
+    """仅管理员：只改正文；created_by / created_at / team_key 都不动。"""
+    text = _clean_body(body.body)
+    with transaction(conn):
+        row = conn.execute("SELECT * FROM memo WHERE id = ?", (memo_id,)).fetchone()
+        if row is None:
+            raise ApiError(404, "NOT_FOUND", f"备忘录 {memo_id} 不存在（可能已被别人删除）", "id")
+        conn.execute("UPDATE memo SET body = ? WHERE id = ?", (text, memo_id))
+        updated = conn.execute("SELECT * FROM memo WHERE id = ?", (memo_id,)).fetchone()
+
+    log_event(
+        "memo_updated",
+        memo_id=memo_id,
+        team_key=row["team_key"],
+        created_by=row["created_by"],
+    )
+    return memo_dict(updated)
+
+
+@router.delete("/memos/{memo_id}", dependencies=[Depends(require_admin)])
 def delete_memo(
     memo_id: int,
     conn: sqlite3.Connection = Depends(get_db),

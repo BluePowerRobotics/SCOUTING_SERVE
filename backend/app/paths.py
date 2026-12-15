@@ -47,6 +47,15 @@ def identities_path() -> Path:
     return data_root() / "data" / "identities.json"
 
 
+def verdicts_path() -> Path:
+    """冲突裁决独立存储（2026-12-15 用户裁决）：``data/verdicts.json``，**不进数据库**。
+
+    结构 ``{"version": 1, "items": [...]}``；由管理员后台的裁决接口读写，
+    文件缺失 = 暂无裁决。SCOUTING_DATA_ROOT 同样控制测试路径。
+    """
+    return data_root() / "data" / "verdicts.json"
+
+
 def uploads_dir() -> Path:
     """图片原图 + 缩略图目录（按 YYYYMM 分子目录）。"""
     return data_root() / "uploads"

@@ -6,11 +6,11 @@ import json
 import shutil
 import sqlite3
 
-from conftest import CONFIG_DIR, TEST_PASSWORD
+from conftest import ADMIN_CODE, CONFIG_DIR, TEST_PASSWORD, ensure_admin_identity
 
 
-def test_reload_config_ok(api, client):
-    resp = client.post("/api/admin/reload-config")
+def test_reload_config_ok(api, client, admin_headers):
+    resp = client.post("/api/admin/reload-config", headers=admin_headers)
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["ok"] is True
@@ -40,9 +40,10 @@ def test_reload_rejects_broken_config_and_keeps_old(tmp_path, monkeypatch):
     auth_mod.TOKENS.clear()
     LIMITER.reset()
     auth_mod.write_password_hash(TEST_PASSWORD, tmp_path / "runtime" / "data" / "auth.json")
+    ensure_admin_identity(tmp_path / "runtime")
 
     with TestClient(app) as client:
-        token = client.post("/api/auth/login", json={"password": TEST_PASSWORD}).json()["token"]
+        token = client.post("/api/auth/login", json={"password": ADMIN_CODE}).json()["token"]
         client.headers.update({"Authorization": f"Bearer {token}"})
         assert client.get("/api/config/forms").json()["config_ver"] == "0.2.0"
 
@@ -60,12 +61,12 @@ def test_reload_rejects_broken_config_and_keeps_old(tmp_path, monkeypatch):
         assert fixed.status_code == 200
 
 
-def test_backup_creates_verified_snapshot(api, client):
+def test_backup_creates_verified_snapshot(api, client, admin_headers):
     api.seed_two_teams()
     api.on_field("20001", "Q-1", {"teleop_score": 150})
     api.off_field("20001", {"drivetrain": "mecanum"})
 
-    resp = client.post("/api/admin/backup")
+    resp = client.post("/api/admin/backup", headers=admin_headers)
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["ok"] is True
@@ -94,10 +95,10 @@ def test_backup_creates_verified_snapshot(api, client):
         conn.close()
 
 
-def test_backup_twice_makes_distinct_dirs(api, client):
+def test_backup_twice_makes_distinct_dirs(api, client, admin_headers):
     api.seed_two_teams()
-    first = client.post("/api/admin/backup").json()
-    second = client.post("/api/admin/backup").json()
+    first = client.post("/api/admin/backup", headers=admin_headers).json()
+    second = client.post("/api/admin/backup", headers=admin_headers).json()
     assert first["backup_dir"] != second["backup_dir"]
     from pathlib import Path
 

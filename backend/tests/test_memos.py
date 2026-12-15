@@ -180,9 +180,9 @@ def test_list_ordered_newest_first(client):
     assert [item["id"] for item in items] == list(reversed(ids))
 
 
-def test_delete_removes_memo_and_list_shrinks(client):
+def test_delete_removes_memo_and_list_shrinks(client, admin_headers):
     memo = _memo(client)
-    resp = client.delete(f"/api/memos/{memo['id']}")
+    resp = client.delete(f"/api/memos/{memo['id']}", headers=admin_headers)
     assert resp.status_code == 200
     assert resp.json() == {"ok": True, "id": memo["id"]}
 
@@ -195,20 +195,92 @@ def test_delete_removes_memo_and_list_shrinks(client):
         db.close()
 
 
-def test_delete_missing_memo_returns_404(client):
-    resp = client.delete("/api/memos/12345")
+def test_delete_missing_memo_returns_404(client, admin_headers):
+    resp = client.delete("/api/memos/12345", headers=admin_headers)
     assert resp.status_code == 404
     err = resp.json()["error"]
     assert err["code"] == "NOT_FOUND"
     assert err["field"] == "id"
 
 
-def test_delete_twice_second_returns_404(client):
+def test_delete_twice_second_returns_404(client, admin_headers):
     memo = _memo(client)
-    assert client.delete(f"/api/memos/{memo['id']}").status_code == 200
-    resp = client.delete(f"/api/memos/{memo['id']}")
+    assert client.delete(f"/api/memos/{memo['id']}", headers=admin_headers).status_code == 200
+    resp = client.delete(f"/api/memos/{memo['id']}", headers=admin_headers)
     assert resp.status_code == 404
     assert resp.json()["error"]["code"] == "NOT_FOUND"
+
+
+# ---------------------------------------------------------------- 管理员改/删（2026-12-15）
+def test_delete_requires_admin(client):
+    """普通队员（含公共口令）不能删备忘录：403，数据还在。"""
+    memo = _memo(client)
+    resp = client.delete(f"/api/memos/{memo['id']}")
+    assert resp.status_code == 403
+    assert resp.json()["error"]["code"] == "FORBIDDEN"
+    assert count(db_rows(client), "memo") == 1
+
+
+def test_patch_requires_admin(client):
+    memo = _memo(client)
+    resp = client.patch(f"/api/memos/{memo['id']}", json={"body": "普通队员想偷改"})
+    assert resp.status_code == 403
+    assert resp.json()["error"]["code"] == "FORBIDDEN"
+    db = db_rows(client)
+    try:
+        assert db.execute("SELECT body FROM memo WHERE id = ?", (memo["id"],)).fetchone()[0] == memo["body"]
+    finally:
+        db.close()
+
+
+def test_patch_memo_by_admin_keeps_author_and_time(client, admin_headers):
+    memo = _memo(client, "旧内容", team_key=None)
+    resp = client.patch(
+        f"/api/memos/{memo['id']}",
+        json={"body": "  新内容（管理员改）  ", "created_by": "伪造", "created_at": "1999-01-01T00:00:00Z"},
+        headers=admin_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    updated = resp.json()
+    assert set(updated) == {"id", "team_key", "body", "created_by", "created_at"}
+    assert updated["id"] == memo["id"]
+    assert updated["body"] == "新内容（管理员改）"
+    assert updated["created_by"] == memo["created_by"] == "小明"
+    assert updated["created_at"] == memo["created_at"]
+    assert updated["team_key"] is None
+
+    db = db_rows(client)
+    try:
+        row = db.execute("SELECT * FROM memo WHERE id = ?", (memo["id"],)).fetchone()
+        assert row["body"] == "新内容（管理员改）"
+        assert row["created_by"] == "小明"
+        assert row["created_at"] == memo["created_at"]
+    finally:
+        db.close()
+    listed = client.get("/api/memos").json()["items"]
+    assert listed[0]["body"] == "新内容（管理员改）"
+
+
+def test_patch_memo_not_found_returns_404(client, admin_headers):
+    resp = client.patch("/api/memos/12345", json={"body": "内容"}, headers=admin_headers)
+    assert resp.status_code == 404
+    assert resp.json()["error"]["code"] == "NOT_FOUND"
+    assert resp.json()["error"]["field"] == "id"
+
+
+@pytest.mark.parametrize("body", ["", "   ", "字" * 2001])
+def test_patch_memo_validates_body(client, admin_headers, body):
+    memo = _memo(client)
+    resp = client.patch(f"/api/memos/{memo['id']}", json={"body": body}, headers=admin_headers)
+    assert resp.status_code == 400
+    err = resp.json()["error"]
+    assert err["code"] == "VALIDATION_ERROR"
+    assert err["field"] == "body"
+    db = db_rows(client)
+    try:
+        assert db.execute("SELECT body FROM memo WHERE id = ?", (memo["id"],)).fetchone()[0] == memo["body"]
+    finally:
+        db.close()
 
 
 def test_missing_required_fields_returns_400(client):

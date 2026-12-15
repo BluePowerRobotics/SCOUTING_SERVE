@@ -18,11 +18,12 @@ def _csv(*rows: str) -> str:
     return "\n".join([RP_CSV_HEADER, *rows]) + "\n"
 
 
-def _post(client, text: str, **data):
+def _post(client, text: str, *, headers=None, **data):
     return client.post(
         "/api/admin/import-rp",
         files={"file": ("rp.csv", text.encode("utf-8-sig"), "text/csv")},
         data=data or None,
+        headers=headers,
     )
 
 
@@ -31,7 +32,7 @@ def _overview_row(client, team_key: str) -> dict:
     return next(row for row in rows if row["team_key"] == team_key)
 
 
-def test_import_rp_upserts_and_feeds_reports(api, client):
+def test_import_rp_upserts_and_feeds_reports(api, client, admin_headers):
     api.seed_two_teams()
     resp = _post(
         client,
@@ -41,6 +42,7 @@ def test_import_rp_upserts_and_feeds_reports(api, client):
             "9,19725,3.5,6",
             "10,20001 对手甲,1.0,6",  # 文件内重复 → 跳过
         ),
+        headers=admin_headers,
     )
     assert resp.status_code == 200, resp.text
     body = resp.json()
@@ -66,7 +68,9 @@ def test_import_rp_upserts_and_feeds_reports(api, client):
     assert aggregate["rp_estimate"] == 4.17
 
     # 再导一次（官方更新后）：覆盖，不新增行
-    resp = _post(client, _csv("7,20001 对手甲,4.50,6", "9,19725,3.5,6"))
+    resp = _post(
+        client, _csv("7,20001 对手甲,4.50,6", "9,19725,3.5,6"), headers=admin_headers
+    )
     body = resp.json()
     assert body["imported"] == 0 and body["updated"] == 2
     db = db_rows(client)
@@ -78,9 +82,14 @@ def test_import_rp_upserts_and_feeds_reports(api, client):
     assert _overview_row(client, "20001")["rp_estimate"] == 4.5
 
 
-def test_import_rp_event_code_and_optional_columns(api, client):
+def test_import_rp_event_code_and_optional_columns(api, client, admin_headers):
     api.seed_two_teams()
-    resp = _post(client, "rank,team,rp,played\n?,20002,2.5,x\n", event_code="CNSHQ4")
+    resp = _post(
+        client,
+        "rank,team,rp,played\n?,20002,2.5,x\n",
+        event_code="CNSHQ4",
+        headers=admin_headers,
+    )
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["imported"] == 1 and body["updated"] == 0
@@ -96,7 +105,7 @@ def test_import_rp_event_code_and_optional_columns(api, client):
         db.close()
 
 
-def test_import_rp_rejects_bad_rows_and_files(api, client):
+def test_import_rp_rejects_bad_rows_and_files(api, client, admin_headers):
     api.seed_two_teams()
     resp = _post(
         client,
@@ -106,6 +115,7 @@ def test_import_rp_rejects_bad_rows_and_files(api, client):
             "3,20002,99,6",  # RP 超出 0~10
             "4,20003,2.5,6",  # 解析成功但队伍库没有
         ),
+        headers=admin_headers,
     )
     assert resp.status_code == 200, resp.text
     body = resp.json()
@@ -114,7 +124,7 @@ def test_import_rp_rejects_bad_rows_and_files(api, client):
     assert any("20003" in text for text in body["warnings"])
     assert count(db_rows(client), "team_rp") == 0
 
-    empty = _post(client, "")
+    empty = _post(client, "", headers=admin_headers)
     assert empty.status_code == 400
     assert empty.json()["error"]["code"] == "CSV_INVALID"
 

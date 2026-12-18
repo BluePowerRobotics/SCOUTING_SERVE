@@ -15,12 +15,12 @@
 from __future__ import annotations
 
 import json
-import re
 import sqlite3
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends
 
+from ..core.config_store import bump_config_ver as _bump_config_ver
 from ..core.errors import ApiError
 from ..core.logging_setup import log_event
 from ..db.connection import transaction
@@ -32,26 +32,6 @@ router = APIRouter(prefix="/api/config", tags=["settings"])
 MAX_MY_TEAM_KEYS = 4
 _ALLOWED_FIELDS = frozenset({"my_team_keys"})
 _READONLY_FIELDS = {"season": "赛季", "game_name": "比赛项目"}
-_SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
-
-
-def _bump_config_ver(version: str) -> str:
-    """补丁位 +1（0.1.0 → 0.1.1）。
-
-    forms.json 保证 config_ver 是非空字符串；万一不是 x.y.z，退化为「末尾数字 +1」，
-    空串给 0.1.1——宁可版本号难看，也不要让设置接口 500。
-    """
-    candidate = (version or "").strip()
-    match = _SEMVER_RE.match(candidate)
-    if match:
-        major, minor, patch = match.groups()
-        return f"{major}.{minor}.{int(patch) + 1}"
-    head, sep, tail = candidate.rpartition(".")
-    if sep and tail.isdigit():
-        return f"{head}.{int(tail) + 1}"
-    if candidate.isdigit():
-        return str(int(candidate) + 1)
-    return f"{candidate}.1" if candidate else "0.1.1"
 
 
 def _settings_row(conn: sqlite3.Connection) -> dict[str, Any]:

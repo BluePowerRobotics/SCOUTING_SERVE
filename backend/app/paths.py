@@ -56,6 +56,26 @@ def verdicts_path() -> Path:
     return data_root() / "data" / "verdicts.json"
 
 
+def forms_history_dir() -> Path:
+    """在线表单编辑器的发布历史目录（docs/03 §13.4 / docs/29 §9）。
+
+    ``<数据根>/data/forms-history/``：按表 append-only 的 JSONL 历史 + 旧 forms.json
+    原始字节备份（``backups/`` 子目录）。与 scouting.db 同级，尊重 SCOUTING_DATA_ROOT，
+    落在 git 忽略的 ``data/`` 下，**绝不写入 git 跟踪路径**；测试不会碰真实 data/。
+    """
+    return data_root() / "data" / "forms-history"
+
+
+def forms_history_path(form_type: str) -> Path:
+    """某张表的发布历史文件：``data/forms-history/<form_type>.jsonl``。"""
+    return forms_history_dir() / f"{form_type}.jsonl"
+
+
+def forms_history_backups_dir() -> Path:
+    """每次写入 forms.json 前另存的旧文件原始字节备份目录。"""
+    return forms_history_dir() / "backups"
+
+
 def uploads_dir() -> Path:
     """图片原图 + 缩略图目录（按 YYYYMM 分子目录）。"""
     return data_root() / "uploads"

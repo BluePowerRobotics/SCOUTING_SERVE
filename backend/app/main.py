@@ -30,7 +30,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from . import API_VERSION
 from .api import admin as admin_api
 from .api import auth as auth_api
-from .api import config_api, export_api, health, images, matches, memos, reports, responses, teams
+from .api import config_api, editor as editor_api, export_api, health, images, matches, memos, reports, responses, teams
 from .api import settings as settings_api
 from .core.config_store import ConfigError, ConfigStore
 from .core.errors import error_body, install_error_handlers
@@ -291,6 +291,7 @@ def create_app() -> FastAPI:
     app.include_router(reports.router)
     app.include_router(export_api.router)
     app.include_router(admin_api.router)
+    app.include_router(editor_api.router)
 
     @app.get("/robots.txt", include_in_schema=False)
     def robots() -> PlainTextResponse:

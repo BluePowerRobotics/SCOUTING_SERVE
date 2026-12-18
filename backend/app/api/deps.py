@@ -44,6 +44,23 @@ def require_admin(request: Request) -> dict[str, str]:
     return member
 
 
+# 在线表单编辑器（docs/03 §13.1）：editor 与 admin 都可用；普通队员/公共口令 403。
+EDITOR_KEYS = frozenset({"editor", "admin"})
+
+
+def require_editor(request: Request) -> dict[str, str]:
+    """表单编辑器守卫：``member.key ∈ {"editor","admin"}`` 才放行。
+
+    未登录/令牌失效由 AuthMiddleware 先拦成 401；已登录但不是 editor/admin
+    （含公共口令登录的 ``member=None``、普通队员码）一律 403 ``FORBIDDEN``。
+    ``editor`` 身份仍不能进 ``/api/admin/*``（``require_admin`` 只认 admin）。
+    """
+    member = current_member(request)
+    if member is None or member.get("key") not in EDITOR_KEYS:
+        raise ApiError(403, "FORBIDDEN", "需要表单编辑权限")
+    return member
+
+
 def get_db(request: Request) -> Iterator[sqlite3.Connection]:
     """FastAPI 依赖：每个请求一条短连接，请求结束即关。"""
     ctx = get_ctx(request)

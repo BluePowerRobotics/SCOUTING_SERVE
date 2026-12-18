@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,38 @@ FORM_TYPES = ("on_field", "off_field", "direct")
 SUBMIT_FORM_TYPES = ("on_field", "off_field")
 
 _KEY_CHARS = set("abcdefghijklmnopqrstuvwxyz0123456789_")
+_SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+
+
+def bump_config_ver(version: str) -> str:
+    """补丁位 +1（0.1.0 → 0.1.1）。
+
+    forms.json 保证 config_ver 是非空字符串；万一不是 x.y.z，退化为「末尾数字 +1」，
+    空串给 0.1.1——宁可版本号难看，也不要让设置接口 500。
+    """
+    candidate = (version or "").strip()
+    match = _SEMVER_RE.match(candidate)
+    if match:
+        major, minor, patch = match.groups()
+        return f"{major}.{minor}.{int(patch) + 1}"
+    head, sep, tail = candidate.rpartition(".")
+    if sep and tail.isdigit():
+        return f"{head}.{int(tail) + 1}"
+    if candidate.isdigit():
+        return str(int(candidate) + 1)
+    return f"{candidate}.1" if candidate else "0.1.1"
+
+
+def validate_forms_doc(doc: Any) -> list[str]:
+    """校验一份完整的 forms.json 候选配置（不读写磁盘、不修改入参）。
+
+    在线表单编辑器写盘前 / dry-run 拼装草稿时复用 ConfigStore 的全套校验规则：
+    与启动、``/api/admin/reload-config`` 走同一个 ``_validate_forms_doc``。
+    返回字段级中文错误列表，空列表 = 通过。
+    """
+    errors: list[str] = []
+    _validate_forms_doc(doc, errors)
+    return errors
 
 
 class ConfigError(Exception):

@@ -35,6 +35,8 @@ import {
   isThinCell,
   nextSort,
   pickStarsText,
+  rowPhoto,
+  rowPick,
   sortReportRows,
   type ReportCategoryFilter,
   type ReportColumn,
@@ -150,10 +152,12 @@ function PickControl({
   pick,
   onSave,
   compact = false,
+  readOnly = false,
 }: {
   pick: ReportPick | null | undefined;
   onSave: (patch: { status?: PickStatus | null; stars?: number | null }) => void;
   compact?: boolean;
+  readOnly?: boolean;
 }) {
   const status = pick?.status ?? '';
   const rawStars = typeof pick?.stars === 'number' ? pick.stars : 0;
@@ -168,6 +172,8 @@ function PickControl({
         className="rpt-pick-select"
         value={status}
         aria-label="建议选盟状态"
+        disabled={readOnly}
+        title={readOnly ? '预览模式：只读，不能修改选盟标记' : undefined}
         onChange={(event) =>
           onSave({ status: (event.target.value || null) as PickStatus | null })
         }
@@ -185,6 +191,7 @@ function PickControl({
             className={`rpt-star${stars >= star ? ' is-on' : ''}`}
             aria-label={`${star} 星`}
             aria-pressed={stars === star}
+            disabled={readOnly}
             onClick={() => onSave({ stars: stars === star ? null : star })}
           >
             ★
@@ -200,14 +207,28 @@ function PickControl({
 /* 页面                                                                */
 /* ------------------------------------------------------------------ */
 
-export function ReportPage() {
-  const [data, setData] = useState<ReportOverview | null>(null);
-  const [loading, setLoading] = useState(true);
+export interface ReportPreviewInput {
+  data: ReportOverview;
+  /** 横幅里显示的配置来源说明，例如「本地草稿（尚未同步）」/「使用已发布配置」。 */
+  origin?: string;
+  warnings?: string[];
+}
+
+/**
+ * 总览报告页（只读）。
+ * - 正式模式：GET /api/report/overview，30 秒 + 回到前台 + 聚焦自动刷新（report_ver 变化随响应一起更新）。
+ * - 预览模式（§14.6 / docs/30 §6.3）：不请求正式报告、不轮询，直接渲染编辑器预览接口返回的数据；
+ *   选盟控件只读、不提供原始 CSV 导出；分类筛选/排序/当前表 CSV/队伍抽屉仍可用（抽屉走真实单队接口）。
+ */
+export function ReportPage({ preview }: { preview?: ReportPreviewInput } = {}) {
+  const previewMode = Boolean(preview);
+  const [data, setData] = useState<ReportOverview | null>(preview?.data ?? null);
+  const [loading, setLoading] = useState<boolean>(() => !preview);
   const [error, setError] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
   const [nonce, setNonce] = useState(0);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
-  const hasData = useRef(false);
+  const hasData = useRef(Boolean(preview));
 
   const [category, setCategory] = useState<ReportCategoryFilter>('all');
   const [sort, setSort] = useState<ReportSort | null>(null);
@@ -215,9 +236,10 @@ export function ReportPage() {
   const [exporting, setExporting] = useState(false);
   const [fieldMap, setFieldMap] = useState<Map<string, FieldDef>>(() => new Map());
   const [drawerTeam, setDrawerTeam] = useState<string | null>(null);
-  const [preview, setPreview] = useState<{ src: string; alt: string } | null>(null);
+  const [lightbox, setLightbox] = useState<{ src: string; alt: string } | null>(null);
 
   useEffect(() => {
+    if (preview) return;
     let alive = true;
     if (!hasData.current) setLoading(true);
     setError(null);
@@ -242,7 +264,17 @@ export function ReportPage() {
     return () => {
       alive = false;
     };
-  }, [nonce]);
+  }, [nonce, preview]);
+
+  // 预览数据更新（例如重新计算后）直接替换，不触发正式接口请求。
+  useEffect(() => {
+    if (!preview?.data) return;
+    setData(preview.data);
+    hasData.current = true;
+    setLoading(false);
+    setError(null);
+    setStale(false);
+  }, [preview]);
 
   // 详情抽屉要按字段中文名展示 field_notes / payload，字段表只拉一次。
   useEffect(() => {
@@ -259,18 +291,23 @@ export function ReportPage() {
     };
   }, []);
 
-  // D-018：10–15 秒轮询；D-100：只在页面可见时轮询
+  // §14.10 自动刷新：30 秒轮询 + 页面可见/聚焦时刷新；report_ver 变化随响应一起更新。
+  // 预览模式不轮询、不覆盖预览结果。
   useEffect(() => {
+    if (preview) return;
     const refresh = () => {
       if (document.visibilityState === 'visible') setNonce((value) => value + 1);
     };
-    const timer = window.setInterval(refresh, 12000);
+    const onFocus = () => refresh();
+    const timer = window.setInterval(refresh, 30000);
     document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('focus', onFocus);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('focus', onFocus);
     };
-  }, []);
+  }, [preview]);
 
   // 选盟保存失败提示 6 秒后自己消失，不用手动关。
   useEffect(() => {
@@ -306,6 +343,8 @@ export function ReportPage() {
    */
   const savePick = useCallback(
     (teamKey: string, patch: { status?: PickStatus | null; stars?: number | null }) => {
+      // 预览只读：选盟接口不写库，预览模式禁止修改（控件也置灰）。
+      if (previewMode) return;
       const previous = rows.find((row) => row.team_key === teamKey)?.pick ?? null;
       const next: ReportPick = {
         ...(previous ?? {}),
@@ -327,7 +366,7 @@ export function ReportPage() {
           setPickError(`「${teamKey}」的选盟标记没保存成功：${toUserMessage(err)}`);
         });
     },
-    [rows, applyPick],
+    [rows, applyPick, previewMode],
   );
 
   const handleSort = useCallback((key: string) => {
@@ -369,15 +408,16 @@ export function ReportPage() {
     }
 
     if (column.kind === 'photo') {
-      if (!hasPhoto(row)) {
+      if (!hasPhoto(row, column)) {
         return (
           <span className="rpt-photo rpt-photo-empty" aria-label="没有照片">
             无
           </span>
         );
       }
-      const thumb = assetUrl(thumbUrlOf(row.photo?.thumb_rel_path || row.photo?.rel_path || ''));
-      const full = assetUrl(row.photo?.rel_path || row.photo?.thumb_rel_path || '');
+      const photo = rowPhoto(row, column);
+      const thumb = assetUrl(thumbUrlOf(photo?.thumb_rel_path || photo?.rel_path || ''));
+      const full = assetUrl(photo?.rel_path || photo?.thumb_rel_path || '');
       const alt = `${row.team_key ?? '队伍'} 的照片`;
       return (
         <button
@@ -385,7 +425,7 @@ export function ReportPage() {
           className="rpt-photo"
           onClick={(event) => {
             event.stopPropagation();
-            setPreview({ src: full, alt });
+            setLightbox({ src: full, alt });
           }}
           aria-label={`查看${alt}大图`}
         >
@@ -396,22 +436,26 @@ export function ReportPage() {
 
     if (column.kind === 'pick') {
       return (
-        <PickControl pick={row.pick} onSave={(patch) => savePick(row.team_key ?? '', patch)} />
+        <PickControl
+          pick={rowPick(row, column)}
+          readOnly={previewMode}
+          onSave={(patch) => savePick(row.team_key ?? '', patch)}
+        />
       );
     }
 
     if (column.kind === 'rp') {
-      const value = row.rp_estimate;
+      const rpText = cellText(row, column);
       return (
         <span
           className="rpt-rp"
           title={
-            typeof value === 'number'
+            rpText !== '—'
               ? '官方场均 RP（后台导入的 FTCScout 官方数据）'
               : '还没有导入官方 RP：后台维护 → 导入官方 RP'
           }
         >
-          {cellText(row, column)}
+          {rpText}
         </span>
       );
     }
@@ -430,6 +474,14 @@ export function ReportPage() {
   };
 
   const cardColumns = useMemo(() => {
+    // §14.4 动态列：移动卡片展示全部可见数据列（跳过队号/照片/选盟三类，最多 12 个）。
+    if (Array.isArray(data?.column_specs) && data.column_specs.length > 0) {
+      return columns
+        .filter(
+          (column) => column.kind !== 'team' && column.kind !== 'photo' && column.kind !== 'pick',
+        )
+        .slice(0, 12);
+    }
     const wanted = [
       'rp_estimate',
       'avg_total_accuracy',
@@ -444,19 +496,42 @@ export function ReportPage() {
     return wanted
       .map((key) => columns.find((column) => column.key === key))
       .filter((column): column is ReportColumn => Boolean(column));
-  }, [columns]);
+  }, [columns, data]);
+
+  const photoColumn = useMemo(() => columns.find((column) => column.kind === 'photo'), [columns]);
+  const pickColumn = useMemo(() => columns.find((column) => column.kind === 'pick'), [columns]);
 
   return (
     <PageShell
-      title="报告"
-      subtitle="只读 · 数据来自数据库实时聚合"
+      title={previewMode ? '总览报告预览' : '报告'}
+      subtitle={
+        previewMode
+          ? '预览模式 · 只读计算 · 与正式报告页同一套视图'
+          : '只读 · 数据来自数据库实时聚合'
+      }
       wide
       actions={
-        <Link className="icon-btn" to="/" aria-label="回首页">
-          ⌂
+        <Link className="icon-btn" to="/editor" aria-label={previewMode ? '回编辑器' : '回首页'}>
+          {previewMode ? '编辑' : '⌂'}
         </Link>
       }
     >
+      {previewMode ? (
+        <div className="banner banner-info" data-testid="report-preview-banner" role="status">
+          <p>
+            <strong>预览模式</strong> · {preview?.origin ?? '使用已发布配置'} ·
+            只读计算：不写数据库、不写文件、不生成历史；选盟标记不可修改。
+          </p>
+          {preview?.warnings && preview.warnings.length > 0 ? (
+            <ul className="editor-warning-list" data-testid="report-preview-warnings">
+              {preview.warnings.map((warning, index) => (
+                <li key={index}>{warning}</li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
+
       <section className="report-head card">
         <p className="sql-summary" data-testid="sql-summary">
           {summary}
@@ -477,15 +552,17 @@ export function ReportPage() {
           >
             导出当前表（{columns.length} 列）
           </button>
-          <button
-            type="button"
-            className="btn btn-primary btn-small"
-            onClick={handleExportAll}
-            disabled={exporting}
-            data-testid="csv-export"
-          >
-            {exporting ? '导出中…' : '导出原始 CSV'}
-          </button>
+          {!previewMode ? (
+            <button
+              type="button"
+              className="btn btn-primary btn-small"
+              onClick={handleExportAll}
+              disabled={exporting}
+              data-testid="csv-export"
+            >
+              {exporting ? '导出中…' : '导出原始 CSV'}
+            </button>
+          ) : null}
         </div>
 
         <div className="rpt-filters" role="group" aria-label="按角色筛选">
@@ -562,7 +639,7 @@ export function ReportPage() {
       {error && !data ? <ErrorBlock message={error} onRetry={reload} /> : null}
 
       {data && rows.length === 0 ? (
-        <EmptyBlock message="还没有数据。等队友提交观察记录后，这张表会自动出现（每 12 秒刷新）。" />
+        <EmptyBlock message="还没有数据。等队友提交观察记录后，这张表会自动出现（每 30 秒刷新）。" />
       ) : null}
 
       {data && rows.length > 0 && filtered.length === 0 ? (
@@ -641,20 +718,27 @@ export function ReportPage() {
                 onClick={() => setDrawerTeam(row.team_key ?? null)}
               >
                 <header className="rpt-card-head">
-                  {hasPhoto(row) ? (
+                  {hasPhoto(row, photoColumn) ? (
                     <button
                       type="button"
                       className="rpt-card-photo"
                       onClick={(event) => {
                         event.stopPropagation();
-                        setPreview({
-                          src: assetUrl(row.photo?.rel_path || ''),
+                        const photo = rowPhoto(row, photoColumn);
+                        setLightbox({
+                          src: assetUrl(photo?.rel_path || photo?.thumb_rel_path || ''),
                           alt: `${row.team_key ?? '队伍'} 的照片`,
                         });
                       }}
                     >
                       <img
-                        src={assetUrl(thumbUrlOf(row.photo?.thumb_rel_path || row.photo?.rel_path || ''))}
+                        src={assetUrl(
+                          thumbUrlOf(
+                            rowPhoto(row, photoColumn)?.thumb_rel_path ||
+                              rowPhoto(row, photoColumn)?.rel_path ||
+                              '',
+                          ),
+                        )}
                         alt={`${row.team_key ?? '队伍'} 的照片`}
                         loading="lazy"
                       />
@@ -697,8 +781,9 @@ export function ReportPage() {
 
                 <div className="rpt-card-foot">
                   <PickControl
-                    pick={row.pick}
+                    pick={rowPick(row, pickColumn)}
                     compact
+                    readOnly={previewMode}
                     onSave={(patch) => savePick(row.team_key ?? '', patch)}
                   />
                   <button
@@ -736,23 +821,23 @@ export function ReportPage() {
           teamKey={drawerTeam}
           fieldMap={fieldMap}
           onClose={() => setDrawerTeam(null)}
-          onPreview={(src, alt) => setPreview({ src, alt })}
+          onPreview={(src, alt) => setLightbox({ src, alt })}
         />
       ) : null}
 
-      {preview ? (
+      {lightbox ? (
         <div
           className="rpt-lightbox"
           role="dialog"
           aria-modal="true"
           aria-label="照片大图"
-          onClick={() => setPreview(null)}
+          onClick={() => setLightbox(null)}
         >
-          <img src={preview.src} alt={preview.alt} />
+          <img src={lightbox.src} alt={lightbox.alt} />
           <button
             type="button"
             className="rpt-lightbox-close"
-            onClick={() => setPreview(null)}
+            onClick={() => setLightbox(null)}
             aria-label="关闭大图"
           >
             ×

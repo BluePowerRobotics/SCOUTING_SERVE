@@ -5,6 +5,8 @@ import type {
   FieldDef,
   FormsResponse,
   NormPoint,
+  ReportBlockResult,
+  TacticBlock,
   TacticConflict,
   TacticImageItem,
   TacticNextMatch,
@@ -18,6 +20,8 @@ import { ErrorBlock, LoadingBlock } from '../components/StateBlocks';
 import { isAdmin } from '../lib/auth';
 import { toUserMessage } from '../lib/fields';
 import { assetUrl, thumbUrlOf } from '../lib/media';
+import { formatReportNumber, formatReportRate } from '../lib/report';
+import { pickColor } from '../lib/reportConfig';
 import {
   dotSets,
   isYes,
@@ -159,20 +163,42 @@ function formatConflictValue(
 /* 页面                                                                */
 /* ------------------------------------------------------------------ */
 
-export function TacticPage() {
+export interface TacticPreviewInput {
+  data: TacticReport;
+  /** 横幅里显示的配置来源说明，例如「本地草稿（尚未同步）」/「使用已发布配置」。 */
+  origin?: string;
+  warnings?: string[];
+  /** 预览场次（空字符串 = 默认下一场）。 */
+  matchLabel: string;
+  /** 可选场次列表（来自赛程，含默认项之外的全部场次）。 */
+  matches: Array<{ match_label: string }>;
+  onMatchLabelChange: (matchLabel: string) => void;
+}
+
+/**
+ * 战术简报页（只读）。
+ * - 正式模式：GET /api/report/tactic，30 秒 + 回到前台 + 聚焦自动刷新（report_ver 变化随响应一起更新）。
+ * - 预览模式（§14.6 / docs/30 §6.3）：不请求正式简报、不轮询，渲染编辑器预览接口返回的数据；
+ *   可切换场次（父组件重新调用预览接口）；固定附加块/抽屉等仍走旧字段与真实只读接口。
+ * - 动态渲染（§14.4）：顶层 block_specs 非空时按 block_specs + opponent.blocks 渲染；
+ *   缺失（旧后端/无配置）时退回旧固定 6 块渲染。
+ */
+export function TacticPage({ preview: previewInput }: { preview?: TacticPreviewInput } = {}) {
+  const previewMode = Boolean(previewInput);
   const [searchParams, setSearchParams] = useSearchParams();
   const pinnedMatch = (searchParams.get('match') ?? '').trim();
-  const [data, setData] = useState<TacticReport | null>(null);
+  const [data, setData] = useState<TacticReport | null>(previewInput?.data ?? null);
   const [forms, setForms] = useState<FormsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState<boolean>(() => !previewInput);
   const [error, setError] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [nonce, setNonce] = useState(0);
   const [preview, setPreview] = useState<{ src: string; alt: string } | null>(null);
-  const hasData = useRef(false);
+  const hasData = useRef(Boolean(previewInput));
 
   useEffect(() => {
+    if (previewInput) return;
     let alive = true;
     setLoading(true);
     setError(null);
@@ -204,20 +230,51 @@ export function TacticPage() {
     return () => {
       alive = false;
     };
-  }, [nonce, pinnedMatch]);
+  }, [nonce, pinnedMatch, previewInput]);
 
-  // 比赛日数据随时在变：页面可见时每 30 秒自动拉一次，另有右上角手动刷新。
+  // 预览数据更新（切换场次/重新计算）直接替换，不触发正式接口请求。
   useEffect(() => {
+    if (!previewInput?.data) return;
+    setData(previewInput.data);
+    hasData.current = true;
+    setLoading(false);
+    setError(null);
+    setStale(false);
+  }, [previewInput]);
+
+  // 预览模式仍需字段中文名（补充说明/冲突/动态块症状标签），只读拉一次 forms 配置。
+  useEffect(() => {
+    if (!previewInput) return;
+    let alive = true;
+    getForms()
+      .then((response) => {
+        if (alive) setForms(response);
+      })
+      .catch(() => {
+        // 字段表拿不到不影响简报：标签退回英文 key
+      });
+    return () => {
+      alive = false;
+    };
+  }, [previewInput]);
+
+  // 比赛日数据随时在变：页面可见时每 30 秒自动拉一次（+ 聚焦时），另有右上角手动刷新。
+  // 预览模式不轮询、不覆盖预览结果。
+  useEffect(() => {
+    if (previewInput) return;
     const refresh = () => {
       if (document.visibilityState === 'visible') setNonce((value) => value + 1);
     };
+    const onFocus = () => refresh();
     const timer = window.setInterval(refresh, 30000);
     document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('focus', onFocus);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('focus', onFocus);
     };
-  }, []);
+  }, [previewInput]);
 
   useEffect(() => {
     if (!preview) return;
@@ -231,6 +288,21 @@ export function TacticPage() {
   const reload = useCallback(() => setNonce((value) => value + 1), []);
   const fieldMap = useMemo(() => buildFieldMap(forms), [forms]);
   const match = data?.next_match ?? null;
+  /** §14.4 动态块规格（可见、按配置序）；字段缺失 = 旧后端 → 退回旧固定渲染。 */
+  const blockSpecs = useMemo<TacticBlock[]>(
+    () =>
+      Array.isArray(data?.block_specs)
+        ? data.block_specs.filter(
+            (block) => block && typeof block.id === 'string' && block.visible !== false,
+          )
+        : [],
+    [data],
+  );
+  /**
+   * 是否走动态渲染：看「响应当里有没有 block_specs 字段」，而不是看可见块数量。
+   * 配置里把所有块都隐藏 → `block_specs: []`（字段仍在）时应渲染为空，而不是退回旧固定块。
+   */
+  const hasBlockSpecs = Array.isArray(data?.block_specs);
   const opponents = useMemo(
     () => (Array.isArray(data?.opponents) ? data.opponents : []),
     [data],
@@ -335,7 +407,13 @@ export function TacticPage() {
     </nav>
   ) : undefined;
 
-  const actions = (
+  const actions = previewMode ? (
+    <div className="tactic-topbar-actions">
+      <Link className="icon-btn" to="/editor" aria-label="回编辑器">
+        编辑
+      </Link>
+    </div>
+  ) : (
     <div className="tactic-topbar-actions">
       <button
         type="button"
@@ -354,18 +432,65 @@ export function TacticPage() {
 
   return (
     <PageShell
-      title="战术简报"
-      subtitle={`${pinnedMatch ? `指定场次「${pinnedMatch}」` : '下一场对手情报'} · 比赛日实时${updatedAt ? ` · 更新于 ${formatUpdatedAt(updatedAt)}` : ''}`}
+      title={previewMode ? '战术简报预览' : '战术简报'}
+      subtitle={
+        previewMode
+          ? `预览模式 · 只读计算${previewInput?.matchLabel ? ` · 指定场次「${previewInput.matchLabel}」` : ' · 默认下一场'}`
+          : `${pinnedMatch ? `指定场次「${pinnedMatch}」` : '下一场对手情报'} · 比赛日实时${updatedAt ? ` · 更新于 ${formatUpdatedAt(updatedAt)}` : ''}`
+      }
       actions={actions}
       subnav={teamNav}
     >
+      {previewMode ? (
+        <div className="banner banner-info" data-testid="tactic-preview-banner" role="status">
+          <p>
+            <strong>预览模式</strong> · {previewInput?.origin ?? '使用已发布配置'} ·
+            只读计算：不写数据库、不写文件、不生成历史。
+          </p>
+          <div className="editor-row-actions">
+            <label htmlFor="tactic-preview-match">预览场次：</label>
+            <select
+              id="tactic-preview-match"
+              className="rpt-pick-select"
+              data-testid="tactic-preview-match"
+              value={previewInput?.matchLabel ?? ''}
+              onChange={(event) => previewInput?.onMatchLabelChange(event.target.value)}
+            >
+              <option value="">默认（下一场）</option>
+              {(() => {
+                const list = previewInput?.matches ?? [];
+                const current = previewInput?.matchLabel ?? '';
+                const hasCurrent = !current || list.some((item) => item.match_label === current);
+                return (
+                  <>
+                    {!hasCurrent ? <option value={current}>{current}</option> : null}
+                    {list.map((item) => (
+                      <option key={item.match_label} value={item.match_label}>
+                        {item.match_label}
+                      </option>
+                    ))}
+                  </>
+                );
+              })()}
+            </select>
+          </div>
+          {previewInput?.warnings && previewInput.warnings.length > 0 ? (
+            <ul className="editor-warning-list" data-testid="tactic-preview-warnings">
+              {previewInput.warnings.map((warning, index) => (
+                <li key={index}>{warning}</li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
+
       {stale ? (
         <div className="banner banner-warn" role="status">
           刷新失败，下面显示的是上次数据；网络恢复后点右上角「刷新」。
         </div>
       ) : null}
 
-      {pinnedMatch ? (
+      {pinnedMatch && !previewMode ? (
         <div className="banner banner-info" role="status">
           <span>正在查看指定场次「{pinnedMatch}」的简报。</span>
           <button
@@ -408,6 +533,8 @@ export function TacticPage() {
                       opponent={opponent}
                       relation={relationOf(opponent.team_key, 'opponent')}
                       fieldMap={fieldMap}
+                      blockSpecs={blockSpecs}
+                      hasBlockSpecs={hasBlockSpecs}
                       onPreview={(src, alt) => setPreview({ src, alt })}
                     />
                   ))}
@@ -442,6 +569,8 @@ export function TacticPage() {
                       opponent={ally}
                       relation={relationOf(ally.team_key, 'ally')}
                       fieldMap={fieldMap}
+                      blockSpecs={blockSpecs}
+                      hasBlockSpecs={hasBlockSpecs}
                       onPreview={(src, alt) => setPreview({ src, alt })}
                     />
                   ))}
@@ -611,14 +740,22 @@ function OpponentCard({
   opponent,
   relation,
   fieldMap,
+  blockSpecs,
+  hasBlockSpecs,
   onPreview,
 }: {
   opponent: TacticOpponent;
   relation: TacticRelation;
   fieldMap: Map<string, FieldDef>;
+  /** §14.4 可见块规格（按配置序）；可能为空（配置里全部隐藏或都删了）。 */
+  blockSpecs: TacticBlock[];
+  /** 响应顶层是否带 block_specs 字段；false = 旧后端 → 退回旧固定渲染。 */
+  hasBlockSpecs: boolean;
   onPreview: (src: string, alt: string) => void;
 }) {
   const capabilities = opponent.capabilities ?? {};
+  /** 动态渲染就绪：顶层带 block_specs，且响应里带 blocks 对象（可为空对象）。 */
+  const dynamicReady = hasBlockSpecs && Boolean(opponent.blocks);
   const teamName = opponent.team_name?.trim() || '';
   // 简报只讲「最近 5 场」：再多也来不及在赛前读完（docs/14 §6.2）。
   const picks = useMemo(() => recentPicks(opponent.picks), [opponent.picks]);
@@ -812,7 +949,23 @@ function OpponentCard({
         <span className={tagClass}>{tagText}</span>
       </header>
 
-      {hasAnyData ? (
+      {dynamicReady ? (
+        <div className="tactic-six" data-testid={`tactic-blocks-${opponent.team_key}`}>
+          {blockSpecs.length ? (
+            blockSpecs.map((block) => (
+              <DynamicBlock
+                key={block.id}
+                block={block}
+                result={opponent.blocks?.[block.id]}
+                fieldMap={fieldMap}
+                teamLabel={teamName || opponent.team_key}
+              />
+            ))
+          ) : (
+            <p className="tactic-muted">当前报告配置没有显示任何情报块（可在报告编辑器里重新勾选）。</p>
+          )}
+        </div>
+      ) : hasAnyData ? (
         <div className="tactic-six">
           <section className="tactic-block" aria-labelledby={`heat-${opponent.team_key}`}>
             <h4 id={`heat-${opponent.team_key}`}>① 热区</h4>
@@ -1348,5 +1501,260 @@ function formatConflictValues(
     .map((row) => (row.votes === null ? row.text : `${row.text}（${row.votes} 人）`))
     .join('、');
   return hidden > 0 ? `${text}，另有 ${hidden} 种说法` : text;
+}
+
+/* ------------------------------------------------------------------ */
+/* §14.4 动态块渲染（block_specs + blocks）                             */
+/* ------------------------------------------------------------------ */
+
+function formatMetricBlockValue(value: unknown, format: string | undefined): string {
+  if (value === null || value === undefined) return '—';
+  switch (format) {
+    case 'percent':
+      return formatReportRate(value);
+    case 'boolean':
+      return typeof value === 'boolean' ? (value ? '是' : '否') : '—';
+    case 'text':
+      if (typeof value === 'string') return value.trim() || '—';
+      if (typeof value === 'number') return formatReportNumber(value);
+      return '—';
+    case 'number':
+    case 'score':
+    default: {
+      if (typeof value === 'number') return formatReportNumber(value);
+      if (typeof value === 'boolean') return value ? '是' : '否';
+      if (typeof value === 'string') return value.trim() || '—';
+      if (Array.isArray(value)) {
+        return value.length ? value.map((item) => String(item)).join('、') : '—';
+      }
+      try {
+        return JSON.stringify(value);
+      } catch {
+        return '—';
+      }
+    }
+  }
+}
+
+function DynamicBlock({
+  block,
+  result,
+  fieldMap,
+  teamLabel,
+}: {
+  block: TacticBlock;
+  result: ReportBlockResult | undefined;
+  fieldMap: Map<string, FieldDef>;
+  teamLabel: string;
+}) {
+  return (
+    <section className="tactic-block" data-testid={`tactic-block-${block.id}`}>
+      <h4>{block.title || block.id}</h4>
+      {block.note?.trim() ? <p className="tactic-muted">{block.note.trim()}</p> : null}
+      {result ? (
+        <DynamicBlockBody result={result} block={block} fieldMap={fieldMap} teamLabel={teamLabel} />
+      ) : (
+        <p className="tactic-muted">暂无数据。</p>
+      )}
+    </section>
+  );
+}
+
+function DynamicBlockBody({
+  result,
+  block,
+  fieldMap,
+  teamLabel,
+}: {
+  result: ReportBlockResult;
+  block: TacticBlock;
+  fieldMap: Map<string, FieldDef>;
+  teamLabel: string;
+}) {
+  switch (result.kind) {
+    case 'tap_dots': {
+      const layers = Array.isArray(result.layers) ? result.layers : [];
+      const sketchLayers: SketchLayer[] = [];
+      const legend: Array<{ color: string; label: string }> = [];
+      const seenLegend = new Set<string>();
+      layers.forEach((layer, index) => {
+        const points = sanitizePoints(layer.points);
+        if (!points.length) return;
+        const color = layer.color || pickColor(index);
+        const label = (layer.label || `来源 ${index + 1}`).trim();
+        const meta = [layer.match_label, layer.item_label]
+          .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+          .join(' · ');
+        sketchLayers.push({ points, color, title: meta ? `${label} · ${meta}` : label });
+        if (!seenLegend.has(color)) {
+          seenLegend.add(color);
+          legend.push({ color, label });
+        }
+      });
+      const total =
+        typeof result.total === 'number'
+          ? result.total
+          : sketchLayers.reduce((sum, layer) => sum + layer.points.length, 0);
+      if (!sketchLayers.length) return <p className="tactic-muted">还没有热区打点。</p>;
+      return (
+        <>
+          <ZoneSketch layers={sketchLayers} label={`${teamLabel} ${block.title || '打点'}`} />
+          <p className="tactic-legend">
+            {legend.map((item) => (
+              <span className="tactic-legend-item" key={`${item.color}-${item.label}`}>
+                <i style={{ background: item.color }} />
+                {item.label}
+              </span>
+            ))}
+          </p>
+          <p className="tactic-muted">
+            共 {total} 个点 · {layers.length} 层
+          </p>
+        </>
+      );
+    }
+    case 'paths': {
+      const items = Array.isArray(result.items) ? result.items : [];
+      const figures = items
+        .map((item, index) => ({
+          points: sanitizePoints(item.points),
+          color: item.color || PATH_COLORS[index % PATH_COLORS.length],
+          matchLabel:
+            item.match_label || item.item_label || item.label || `路径 ${index + 1}`,
+          sourceLabel: item.label || item.source_id || '',
+        }))
+        .filter((figure) => figure.points.length > 0);
+      const total = typeof result.total === 'number' ? result.total : figures.length;
+      const cap = 6;
+      if (!figures.length) return <p className="tactic-muted">还没有路径。</p>;
+      return (
+        <>
+          <div className="tactic-paths">
+            {figures.slice(0, cap).map((figure, index) => (
+              <PathFigure
+                key={`${figure.matchLabel}-${index}`}
+                points={figure.points}
+                matchLabel={figure.matchLabel}
+                color={figure.color}
+                label="路径"
+              />
+            ))}
+          </div>
+          {figures.length > cap ? (
+            <p className="tactic-muted">
+              另有 {figures.length - cap} 条未画（配置上限内共 {total} 条）。
+            </p>
+          ) : null}
+          <p className="tactic-muted">
+            来自：
+            {uniqueLabels(figures.map((figure) => figure.sourceLabel || figure.matchLabel)).join('、')}
+            {' · '}共 {total} 条
+          </p>
+        </>
+      );
+    }
+    case 'rate': {
+      const value =
+        typeof result.value === 'number' && Number.isFinite(result.value) ? result.value : null;
+      const n = typeof result.n === 'number' ? result.n : null;
+      const items = Array.isArray(result.items) ? result.items : [];
+      return (
+        <>
+          {value !== null ? (
+            <p className="tactic-value">
+              {formatPercent(value)}
+              <span className={`tactic-sample${isThinSample(n) ? ' is-thin' : ''}`}>
+                {formatSample(n)}
+              </span>
+            </p>
+          ) : (
+            <p className="tactic-muted">暂无数据。</p>
+          )}
+          {items.length ? (
+            <ul className="tactic-pick-notes">
+              {items.map((item, index) => {
+                const raw = item.value;
+                const text =
+                  raw === true
+                    ? '✓ 成功'
+                    : raw === false
+                      ? '✗ 未成功'
+                      : raw === null || raw === undefined || raw === ''
+                        ? '—'
+                        : typeof raw === 'number'
+                          ? formatNumber(raw)
+                          : String(raw);
+                return (
+                  <li key={`${item.label ?? item.match_label ?? index}-${index}`}>
+                    <span>{item.label || item.match_label || `第 ${index + 1} 行`}</span>
+                    <span>{text}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
+        </>
+      );
+    }
+    case 'collision': {
+      const score =
+        typeof result.score === 'number' && Number.isFinite(result.score) ? result.score : null;
+      const symptoms = Object.entries(result.symptoms ?? {})
+        .map(([key, value]) => ({ key, count: typeof value === 'number' ? value : 0 }))
+        .filter((row) => row.count > 0)
+        .sort((a, b) => b.count - a.count);
+      const items = Array.isArray(result.items) ? result.items : [];
+      return (
+        <>
+          {score !== null ? (
+            <p className="tactic-value">
+              {formatNumber(score)} / 5<span className="tactic-sample">撞了之后：</span>
+            </p>
+          ) : (
+            <p className="tactic-muted">还没有记录。</p>
+          )}
+          {symptoms.length ? (
+            <p className="tactic-muted">
+              {symptoms
+                .map((row) => `${symptomLabel(fieldMap, row.key)} ${row.count}`)
+                .join(' · ')}
+            </p>
+          ) : score !== null ? (
+            <p className="tactic-muted">没有记录症状。</p>
+          ) : null}
+          {items.length ? (
+            <ul className="tactic-pick-notes">
+              {items.map((item, index) => (
+                <li key={`${item.label ?? index}-${index}`}>
+                  <span>{item.label || `第 ${index + 1} 条`}</span>
+                  <span>
+                    {(Array.isArray(item.effects) ? item.effects : [])
+                      .map((value) => symptomLabel(fieldMap, value))
+                      .join('、') || '—'}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </>
+      );
+    }
+    case 'metric':
+    default: {
+      const metricResult = result as {
+        value?: unknown;
+        n?: number | null;
+      };
+      const n = typeof metricResult.n === 'number' ? metricResult.n : null;
+      return (
+        <p className="tactic-value">
+          {formatMetricBlockValue(metricResult.value, block.format)}
+          {block.show_n !== false && n !== null ? (
+            <span className="tactic-sample">n={n}</span>
+          ) : null}
+        </p>
+      );
+    }
+  }
 }
 

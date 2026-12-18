@@ -18,8 +18,11 @@ import { TeamsPage } from './pages/TeamsPage';
 import { EditorEditPage } from './pages/editor/EditorEditPage';
 import { EditorHomePage } from './pages/editor/EditorHomePage';
 import { EditorPreviewPage } from './pages/editor/EditorPreviewPage';
+import { EditorReportEditPage } from './pages/editor/EditorReportEditPage';
+import { EditorReportPreviewPage } from './pages/editor/EditorReportPreviewPage';
 import { EditorSyncPage } from './pages/editor/EditorSyncPage';
 import { loadForms, useFormRevision } from './state/forms';
+import { loadReports } from './state/reports';
 import { MemberProvider } from './state/member';
 
 export function App() {
@@ -28,6 +31,7 @@ export function App() {
       <AuthGate>
         <MemberProvider>
           <FormsHotSync />
+          <ReportsHotSync />
           <OfflineBanner />
           <TimeOffsetBanner />
           <ErrorBoundary>
@@ -76,6 +80,23 @@ export function App() {
                 element={
                   <EditorRoute>
                     <EditorSyncPage />
+                  </EditorRoute>
+                }
+              />
+              {/* 报告编辑器（docs/03 §14.10 / docs/30 §6）：reportType = overview | tactic。 */}
+              <Route
+                path="/editor/report/edit/:reportType"
+                element={
+                  <EditorRoute>
+                    <EditorReportEditPage />
+                  </EditorRoute>
+                }
+              />
+              <Route
+                path="/editor/report/preview/:reportType"
+                element={
+                  <EditorRoute>
+                    <EditorReportPreviewPage />
                   </EditorRoute>
                 }
               />
@@ -155,6 +176,32 @@ function FormsHotSync() {
     const refresh = () => {
       // 弱网/失败保持现有缓存不动，等下一次触发
       void loadForms(true).catch(() => undefined);
+    };
+    const timer = window.setInterval(refresh, 30_000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    const onFocus = () => refresh();
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, []);
+  return null;
+}
+
+/**
+ * 报告配置热更新检测（docs/03 §14.10 / docs/30 §6.5）：与表单热更新同样 30 秒 + 可见 + 聚焦
+ * 重新请求 GET /api/config/reports；report_ver 变化会通知编辑器页；报告页自身轮询报告响应里的 report_ver。
+ * 失败保持现有缓存；预览与本地草稿不受影响（草稿优先级更高，不会被缓存覆盖）。
+ */
+function ReportsHotSync() {
+  useEffect(() => {
+    const refresh = () => {
+      void loadReports(true).catch(() => undefined);
     };
     const timer = window.setInterval(refresh, 30_000);
     const onVisible = () => {

@@ -1,11 +1,14 @@
 import { Link } from 'react-router-dom';
 import { logout } from '../../api/client';
-import type { EditorFormType } from '../../api/types';
+import type { EditorFormType, OverviewReportConfig, TacticReportConfig } from '../../api/types';
 import { PageShell } from '../../components/PageShell';
 import { clearAuth, getAuthMember, isAdmin } from '../../lib/auth';
 import { EDITOR_FORM_TYPES, EDITOR_FORM_FALLBACK_LABEL, diffFields } from '../../lib/editor';
 import { formatEditorSavedAt, loadEditorDraft } from '../../lib/editorDraft';
+import { REPORT_TYPES, REPORT_TYPE_LABEL, diffReportConfig } from '../../lib/reportConfig';
+import { loadReportDraft } from '../../lib/reportDraft';
 import { useForms } from '../../state/forms';
+import { useReports } from '../../state/reports';
 
 interface EditorHomeEntry {
   testId: string;
@@ -30,6 +33,12 @@ interface EditorHomeEntry {
  */
 export function EditorHomePage() {
   const { data: formsData, loading, error, reload } = useForms();
+  const {
+    data: reportsData,
+    loading: reportsLoading,
+    error: reportsError,
+    reload: reloadReports,
+  } = useReports();
   const identity = getAuthMember();
   const admin = isAdmin();
   const forms = formsData?.forms ?? {};
@@ -102,6 +111,58 @@ export function EditorHomePage() {
     const savedAt = formatEditorSavedAt(draft.savedAt);
     if (!published) return { text: `有本地草稿（${savedAt}）`, dirty: true };
     const changed = diffFields(published.fields ?? [], draft.fields).changed;
+    return changed
+      ? { text: `有本地未同步修改（保存于 ${savedAt}）`, dirty: true }
+      : { text: '本地草稿与已发布一致', dirty: false };
+  }
+
+  /** 报告分组 4 个按钮（docs/30 §6.1 顺序：战术简报预览 → 战术简报编辑 → 总览报告预览 → 总览报告编辑）。 */
+  const reportEntries = [
+    {
+      testId: 'editor-nav-report-preview-tactic',
+      to: '/editor/report/preview/tactic',
+      icon: '📋',
+      title: '战术简报预览',
+      desc: '用本地草稿只读计算战术简报；可选场次，不写数据库/不写文件',
+    },
+    {
+      testId: 'editor-nav-report-edit-tactic',
+      to: '/editor/report/edit/tactic',
+      icon: '🛠',
+      title: '战术简报编辑',
+      desc: '增删改战术块、排序、来源多选颜色/别名、processor 白名单（含公式/内置计算器）与上限',
+    },
+    {
+      testId: 'editor-nav-report-preview-overview',
+      to: '/editor/report/preview/overview',
+      icon: '👁',
+      title: '总览报告预览',
+      desc: '用本地草稿只读计算总览报告；沿用分类筛选/排序/CSV，不写数据库/不写文件',
+    },
+    {
+      testId: 'editor-nav-report-edit-overview',
+      to: '/editor/report/edit/overview',
+      icon: '📝',
+      title: '总览报告编辑',
+      desc: '编辑总览列（固定列只读来源）、label/格式/备注、来源与 processor',
+    },
+  ];
+
+  function reportStatus(reportType: 'overview' | 'tactic'): { text: string; dirty: boolean } {
+    const draft = loadReportDraft(reportType);
+    if (!draft) return { text: '无本地草稿', dirty: false };
+    const savedAt = formatEditorSavedAt(draft.savedAt);
+    const published = reportsData
+      ? reportType === 'overview'
+        ? reportsData.reports.overview
+        : reportsData.reports.tactic
+      : null;
+    if (!published) return { text: `有本地草稿（${savedAt}）`, dirty: true };
+    const changed = diffReportConfig(
+      reportType,
+      published as unknown as Record<string, unknown>,
+      draft.report as unknown as Record<string, unknown>,
+    ).changed;
     return changed
       ? { text: `有本地未同步修改（保存于 ${savedAt}）`, dirty: true }
       : { text: '本地草稿与已发布一致', dirty: false };
@@ -205,6 +266,92 @@ export function EditorHomePage() {
             </Link>
           );
         })}
+      </nav>
+
+      <section className="card editor-home-status" data-testid="editor-home-report-status">
+        <h2 className="section-title">已发布报告状态</h2>
+        {reportsError ? (
+          <div className="banner banner-error" role="alert">
+            <p>{reportsError}</p>
+            <button type="button" className="btn btn-secondary btn-small" onClick={reloadReports}>
+              重试加载报告配置
+            </button>
+          </div>
+        ) : null}
+        <div className="editor-status-grid">
+          {REPORT_TYPES.map((reportType) => {
+            const status = reportStatus(reportType);
+            const published = reportsData
+              ? reportType === 'overview'
+                ? reportsData.reports.overview
+                : reportsData.reports.tactic
+              : null;
+            return (
+              <div
+                className="editor-status-card"
+                key={reportType}
+                data-testid={`editor-home-report-status-${reportType}`}
+              >
+                <h3>
+                  {REPORT_TYPE_LABEL[reportType]} <code>{reportType}</code>
+                </h3>
+                <p>
+                  已发布 report_ver：
+                  <strong>{reportsData?.report_ver ?? (reportsLoading ? '…' : '—')}</strong>
+                </p>
+                <p>
+                  {reportType === 'overview'
+                    ? `列数：${
+                        published
+                          ? ((published as OverviewReportConfig).columns?.length ?? 0)
+                          : reportsLoading
+                            ? '…'
+                            : '—'
+                      }`
+                    : `块数：${
+                        published
+                          ? ((published as TacticReportConfig).blocks?.length ?? 0)
+                          : reportsLoading
+                            ? '…'
+                            : '—'
+                      }`}
+                </p>
+                <p className={status.dirty ? 'field-warning' : undefined}>
+                  本地草稿：{status.text}
+                </p>
+              </div>
+            );
+          })}
+        </div>
+        <p className="field-hint">
+          本地报告草稿只在这台电脑的这个浏览器里（键 scouting.editor.report.draft.v1:reportType）；
+          报告与表单共用同一个同步页 /editor/sync，报告有独立的 report_ver。
+        </p>
+      </section>
+
+      <h2 className="section-title" data-testid="editor-report-group-title">
+        报告
+      </h2>
+      <nav className="editor-nav" aria-label="报告编辑器入口" data-testid="editor-report-nav">
+        {reportEntries.map((entry) => (
+          <Link
+            key={entry.testId}
+            to={entry.to}
+            className="big-btn editor-nav-btn"
+            data-testid={entry.testId}
+          >
+            <span className="big-btn-icon" aria-hidden="true">
+              {entry.icon}
+            </span>
+            <span className="big-btn-text">
+              <span className="big-btn-title">{entry.title}</span>
+              <span className="big-btn-desc">{entry.desc}</span>
+            </span>
+            <span className="big-btn-count" aria-hidden="true">
+              →
+            </span>
+          </Link>
+        ))}
       </nav>
 
       <p className="field-hint editor-page-foot">

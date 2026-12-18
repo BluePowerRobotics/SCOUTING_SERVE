@@ -319,6 +319,8 @@ export interface TacticNotes {
 
 export interface TacticOpponent {
   team_key: string;
+  /** §14.4：仅可见块的动态结果 `{[block.id]: BlockResult}`（后端未上线时缺失，页面退回旧固定渲染）。 */
+  blocks?: Record<string, ReportBlockResult>;
   team_name?: string | null;
   is_ally?: boolean | null;
   images?: string[];
@@ -389,6 +391,12 @@ export interface TacticReport {
   opponents?: TacticOpponent[];
   allies?: TacticOpponent[];
   note?: string;
+  /** §14.4 报告编辑器增量：配置版本与可见块规格（缺失=旧后端，前端退回旧固定渲染）。 */
+  report_ver?: string | null;
+  block_specs?: TacticBlock[];
+  /** 预览接口：预览模式标识、警告（正式接口不含或为 false）。 */
+  preview?: boolean;
+  warnings?: string[];
   [key: string]: unknown;
 }
 
@@ -511,6 +519,9 @@ export interface ReportRow {
   record_count?: number | null;
   avg_score?: number | null;
   can_shoot_large?: boolean | null;
+  /** §14.4 报告编辑器增量：可见列按 column.id 的结果与样本数（缺失=旧后端）。 */
+  metrics?: Record<string, unknown>;
+  metric_n?: Record<string, number | null>;
   /** 后端将来加字段时不让前端崩。 */
   [key: string]: unknown;
 }
@@ -519,6 +530,11 @@ export interface ReportOverview {
   generated_at?: string;
   columns?: string[];
   rows?: ReportRow[];
+  /** §14.4 报告编辑器增量（缺失=旧后端）。 */
+  report_ver?: string | null;
+  column_specs?: OverviewColumn[];
+  preview?: boolean;
+  warnings?: string[];
   [key: string]: unknown;
 }
 
@@ -900,3 +916,253 @@ export interface EditorDryRunResponse {
   errors: EditorDryRunError[];
   flags: string[];
 }
+
+/* ------------------------------------------------------------------ */
+/* 报告配置编辑器（docs/03 §14 / docs/30 / D-180 ～ D-187）              */
+/* ------------------------------------------------------------------ */
+
+export type ReportType = 'overview' | 'tactic';
+export type ReportSourceForm = 'on_field' | 'off_field';
+
+/** 报告数据来源：表单 + 字段 key（别名 id 在列/块内唯一，可留空 label/color）。 */
+export interface ReportSource {
+  id: string;
+  form: ReportSourceForm;
+  key: string;
+  label?: string;
+  color?: string;
+}
+
+export type ReportFormat = 'number' | 'percent' | 'score' | 'boolean' | 'text';
+
+export interface ReportWindow {
+  mode: 'all' | 'latest';
+  /** mode=latest 时取最近 count 行；null/缺省 = 全部已有行。 */
+  count?: number | null;
+}
+
+/** 通用标量 processor 类型（§14.3）；tactic 专用类型见 processor.type 的联合。 */
+export type ScalarProcessorType =
+  | 'mean'
+  | 'sum'
+  | 'min'
+  | 'max'
+  | 'median'
+  | 'count'
+  | 'count_distinct'
+  | 'rate'
+  | 'latest'
+  | 'first'
+  | 'all'
+  | 'unique_all'
+  | 'first_non_empty'
+  | 'formula'
+  | 'builtin';
+
+export type BuiltinProcessorName =
+  | 'auto_stability'
+  | 'collision_score'
+  | 'interference_score'
+  | 'last60_flower';
+
+/**
+ * processor 统一形状（字段按类型可选）：
+ * - 通用标量：type ∈ ScalarProcessorType，source/dropOutOfRange/legacyRating/window/equals/formula/name/mapping。
+ * - tactic tap_dots：type ∈ merge_dedup|all_records|latest，limit/verdictOverride。
+ * - tactic paths：type ∈ dedup_all|all|latest，limit。
+ * - tactic rate：type=rate，window/equals/dropOutOfRange。
+ * - tactic collision：type=collision_score，mapping/limit。
+ */
+export interface ReportProcessor {
+  type: string;
+  source?: string;
+  dropOutOfRange?: boolean;
+  legacyRating?: boolean;
+  window?: ReportWindow | null;
+  equals?: unknown;
+  formula?: string;
+  name?: BuiltinProcessorName | string;
+  mapping?: Record<string, number>;
+  limit?: number | null;
+  verdictOverride?: boolean;
+  [key: string]: unknown;
+}
+
+export type OverviewColumnKind = 'team_key' | 'photo' | 'pick' | 'rp' | 'metric';
+
+export interface OverviewColumn {
+  id: string;
+  label: string;
+  kind: OverviewColumnKind;
+  visible?: boolean;
+  format?: ReportFormat;
+  show_n?: boolean;
+  note?: string;
+  sources?: ReportSource[];
+  processor?: ReportProcessor;
+  [key: string]: unknown;
+}
+
+export type TacticBlockKind = 'tap_dots' | 'paths' | 'rate' | 'collision' | 'metric';
+
+export interface TacticBlock {
+  id: string;
+  kind: TacticBlockKind;
+  title: string;
+  visible?: boolean;
+  note?: string;
+  sources?: ReportSource[];
+  processor?: ReportProcessor;
+  /** 仅 paths：true 时对手的 items 为空。 */
+  allyOnly?: boolean;
+  /** 仅 metric：同列。 */
+  format?: ReportFormat;
+  show_n?: boolean;
+  [key: string]: unknown;
+}
+
+export interface TacticSettings {
+  conflicts_limit?: number | null;
+  summaries_limit?: number | null;
+  photos_limit?: number | null;
+  [key: string]: unknown;
+}
+
+export interface OverviewReportConfig {
+  columns: OverviewColumn[];
+}
+
+export interface TacticReportConfig {
+  blocks: TacticBlock[];
+  settings?: TacticSettings;
+}
+
+export interface ReportsConfig {
+  overview: OverviewReportConfig;
+  tactic: TacticReportConfig;
+  [key: string]: unknown;
+}
+
+/** GET /api/config/reports */
+export interface ReportsConfigResponse {
+  report_ver: string;
+  reports: ReportsConfig;
+}
+
+/** POST /api/editor/reports/{report_type}/sync 与 restore 的响应 */
+export interface ReportSyncResponse {
+  ok?: boolean;
+  changed: boolean;
+  report_type: ReportType;
+  report_ver?: string;
+  item_count?: number;
+  added_ids?: string[];
+  removed_ids?: string[];
+  changed_ids?: string[];
+  warnings?: string[];
+  synced_at?: string;
+  history_id?: string | null;
+  /** 仅 restore 返回。 */
+  restored_from?: {
+    id: string;
+    saved_at?: string;
+    report_ver_after?: string;
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+}
+
+/** GET /api/editor/reports/{report_type}/history?limit=20 */
+export interface ReportHistoryItem {
+  id: string;
+  saved_at: string;
+  saved_by?: string | null;
+  action: 'sync' | 'restore' | 'snapshot' | string;
+  report_ver_before?: string | null;
+  report_ver_after?: string | null;
+  item_count?: number | null;
+  [key: string]: unknown;
+}
+
+export interface ReportHistoryResponse {
+  report_type: ReportType;
+  current_report_ver?: string | null;
+  previous_available: boolean;
+  items: ReportHistoryItem[];
+  [key: string]: unknown;
+}
+
+/* ---- §14.4 动态块结果（BlockResult，kind 判别联合） ---- */
+
+export interface TacticBlockBaseResult {
+  kind: TacticBlockKind;
+}
+
+export interface TapDotsLayer {
+  source_id?: string;
+  label?: string;
+  color?: string;
+  item_label?: string;
+  match_label?: string;
+  points: NormPoint[];
+}
+
+export interface TapDotsResult extends TacticBlockBaseResult {
+  kind: 'tap_dots';
+  layers: TapDotsLayer[];
+  total: number;
+}
+
+export interface PathItem {
+  source_id?: string;
+  label?: string;
+  color?: string;
+  item_label?: string;
+  match_label?: string;
+  points: NormPoint[];
+}
+
+export interface PathsResult extends TacticBlockBaseResult {
+  kind: 'paths';
+  items: PathItem[];
+  total: number;
+}
+
+export interface RateResultItem {
+  label?: string;
+  match_label?: string;
+  value?: unknown;
+}
+
+export interface RateBlockResult extends TacticBlockBaseResult {
+  kind: 'rate';
+  value: number | null;
+  n: number;
+  items?: RateResultItem[];
+}
+
+export interface CollisionResultItem {
+  label?: string;
+  effects?: string[];
+}
+
+export interface CollisionBlockResult extends TacticBlockBaseResult {
+  kind: 'collision';
+  score: number | null;
+  n: number;
+  symptoms?: Record<string, number>;
+  items?: CollisionResultItem[];
+}
+
+export interface MetricBlockResult extends TacticBlockBaseResult {
+  kind: 'metric';
+  value: unknown;
+  n: number | null;
+}
+
+export type ReportBlockResult =
+  | TapDotsResult
+  | PathsResult
+  | RateBlockResult
+  | CollisionBlockResult
+  | MetricBlockResult;

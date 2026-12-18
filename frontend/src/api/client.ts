@@ -24,10 +24,16 @@ import type {
   MemoList,
   PatchResponse,
   ReloadConfigResult,
+  ReportHistoryResponse,
   ReportOverview,
   ReportPickBody,
   ReportPickResult,
+  ReportSyncResponse,
   ReportTeam,
+  ReportType,
+  ReportsConfigResponse,
+  OverviewReportConfig,
+  TacticReportConfig,
   RpImportResult,
   ScheduleResponse,
   ResponsesList,
@@ -784,5 +790,80 @@ export function dryRunEditorForm(
     method: 'POST',
     body,
     timeoutMs: 20000,
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* 报告配置编辑器（docs/03 §14 / docs/30 / D-180 ～ D-187）                */
+/* ------------------------------------------------------------------ */
+
+/** 当前生效的报告配置（登录可读；不带顶层 _comment）。 */
+export function getReportsConfig(signal?: AbortSignal): Promise<ReportsConfigResponse> {
+  return request<ReportsConfigResponse>('/config/reports', { signal, timeoutMs: 10000 });
+}
+
+function reportEditorPath(reportType: ReportType, action: string): string {
+  return `/editor/reports/${encodeURIComponent(reportType)}/${action}`;
+}
+
+/**
+ * 用本地草稿只读计算一份报告（不写文件/数据库/历史/备份）。
+ * tactic 可传 match_label 指定场次；overview 忽略 match_label。
+ * 返回正式响应形状 + preview:true + report_ver:null + warnings[]。
+ */
+export function previewEditorReport(
+  reportType: 'overview',
+  report: OverviewReportConfig,
+  matchLabel?: string,
+): Promise<ReportOverview>;
+export function previewEditorReport(
+  reportType: 'tactic',
+  report: TacticReportConfig,
+  matchLabel?: string,
+): Promise<TacticReport>;
+export function previewEditorReport(
+  reportType: ReportType,
+  report: OverviewReportConfig | TacticReportConfig,
+  matchLabel?: string,
+): Promise<ReportOverview | TacticReport> {
+  const body: Record<string, unknown> = { report };
+  if (matchLabel) body.match_label = matchLabel;
+  return request<ReportOverview | TacticReport>(reportEditorPath(reportType, 'preview'), {
+    method: 'POST',
+    body,
+    timeoutMs: 30000,
+  });
+}
+
+/** 把该报告草稿写入 reports.json 并热重载（只改这一份报告；最后写入者胜出）。 */
+export function syncEditorReport(
+  reportType: ReportType,
+  report: OverviewReportConfig | TacticReportConfig,
+): Promise<ReportSyncResponse> {
+  return request<ReportSyncResponse>(reportEditorPath(reportType, 'sync'), {
+    method: 'POST',
+    body: { report },
+    timeoutMs: 30000,
+  });
+}
+
+/** 该报告的发布历史（新的在前）。 */
+export function getEditorReportHistory(
+  reportType: ReportType,
+  limit = 20,
+  signal?: AbortSignal,
+): Promise<ReportHistoryResponse> {
+  return request<ReportHistoryResponse>(
+    `${reportEditorPath(reportType, 'history')}${buildQuery({ limit })}`,
+    { signal, timeoutMs: 15000 },
+  );
+}
+
+/** 把该报告恢复到上一版（历史中最近的、与当前发布不同的版本）。 */
+export function restoreEditorReport(reportType: ReportType): Promise<ReportSyncResponse> {
+  return request<ReportSyncResponse>(reportEditorPath(reportType, 'restore'), {
+    method: 'POST',
+    body: {},
+    timeoutMs: 30000,
   });
 }

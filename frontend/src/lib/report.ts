@@ -4,7 +4,15 @@
  * 拆出来是为了能在 node 里直接喂假数据断言（排序空值沉底、CSV 列序、n 角标），
  * 免得「只有肉眼点页面」才知道对不对。
  */
-import type { PickStatus, ReportOverview, ReportPick, ReportRow } from '../api/types';
+import type {
+  OverviewColumn,
+  PickStatus,
+  ReportFormat,
+  ReportOverview,
+  ReportPick,
+  ReportRow,
+  ReportPhoto,
+} from '../api/types';
 
 export type ReportColumnKind =
   | 'team'
@@ -14,11 +22,12 @@ export type ReportColumnKind =
   | 'number'
   | 'rate'
   | 'flower'
+  | 'boolean'
   | 'rp'
   | 'pick';
 
 export interface ReportColumnSpec {
-  /** rows[] 里的英文字段名。 */
+  /** rows[] 里的英文字段名（旧列）/ column.id（§14.4 动态列）。 */
   key: string;
   kind: ReportColumnKind;
   /** 该格参与统计的场次数（docs/03 §10.4 的 `*_n`）。 */
@@ -28,6 +37,12 @@ export interface ReportColumnSpec {
 export interface ReportColumn extends ReportColumnSpec {
   id: string;
   label: string;
+  /** §14.4 动态列：数据读 row.metrics[column.key] / metric_n[column.key]，不读旧字段。 */
+  metric?: boolean;
+  /** show_n：false 时不显示 n 角标（缺省 true）。 */
+  showN?: boolean;
+  /** metric 列原始格式（percent/score/number/boolean/text）。 */
+  format?: ReportFormat;
 }
 
 export type ReportCategoryFilter = 'all' | 'ally' | 'rival';
@@ -100,11 +115,54 @@ function specFor(label: string): ReportColumnSpec {
   );
 }
 
+/** 动态列 kind：metric 的 format → 渲染 kind；固定列按 kind 直映。 */
+function dynamicColumnKind(spec: OverviewColumn): ReportColumnKind {
+  switch (spec.kind) {
+    case 'team_key':
+      return 'team';
+    case 'photo':
+      return 'photo';
+    case 'pick':
+      return 'pick';
+    case 'rp':
+      return 'rp';
+    case 'metric':
+    default:
+      switch (spec.format ?? 'number') {
+        case 'percent':
+          return 'rate';
+        case 'score':
+          return 'score';
+        case 'boolean':
+          return 'boolean';
+        case 'text':
+          return 'text';
+        case 'number':
+        default:
+          return 'number';
+      }
+  }
+}
+
 /**
- * 表头**完全由接口 columns 驱动**（顺序就是后端给的顺序）；
- * 只在接口没给 columns 时才退回契约里的 16 列。
+ * §14.4 动态列：优先用接口的 `column_specs`（可见列、按配置序，数据读 metrics/metric_n）；
+ * 旧后端没有 column_specs 时退回「columns 中文表头 → 固定 16 列」的旧逻辑。
  */
 export function buildReportColumns(data: ReportOverview | null): ReportColumn[] {
+  const specs = Array.isArray(data?.column_specs) ? data.column_specs : [];
+  if (specs.length > 0) {
+    return specs
+      .filter((spec) => spec && typeof spec.id === 'string' && spec.visible !== false)
+      .map((spec) => ({
+        id: spec.id,
+        key: spec.id,
+        label: typeof spec.label === 'string' && spec.label ? spec.label : spec.id,
+        kind: dynamicColumnKind(spec),
+        metric: true,
+        showN: spec.show_n !== false,
+        format: spec.format,
+      }));
+  }
   const raw =
     Array.isArray(data?.columns) && data.columns.length > 0
       ? data.columns
@@ -176,44 +234,115 @@ export function formatPickText(pick: ReportPick | null | undefined): string {
   return parts.join(' · ');
 }
 
-export function hasPhoto(row: ReportRow): boolean {
-  return Boolean(row.photo?.rel_path || row.photo?.thumb_rel_path);
+/**
+ * 列值读取（§14.4）：动态列（metric=true）优先读 `row.metrics[column.key]`；
+ * 旧列继续读旧字段（team_key/photo/pick/rp_estimate/last60_flower 或 row[column.key]）。
+ */
+function rawValue(row: ReportRow, column: ReportColumn): unknown {
+  if (column.metric) {
+    if (row.metrics && Object.prototype.hasOwnProperty.call(row.metrics, column.key)) {
+      return row.metrics[column.key];
+    }
+    // metrics 缺失时尽量退回旧字段，页面不白
+    switch (column.kind) {
+      case 'team':
+        return row.team_key;
+      case 'photo':
+        return row.photo;
+      case 'pick':
+        return row.pick;
+      case 'rp':
+        return row.rp_estimate ?? row[column.key];
+      default:
+        return row[column.key];
+    }
+  }
+  switch (column.kind) {
+    case 'team':
+      return row.team_key;
+    case 'photo':
+      return row.photo;
+    case 'pick':
+      return row.pick;
+    case 'rp':
+      return row.rp_estimate;
+    case 'flower':
+      return row.last60_flower;
+    default:
+      return row[column.key];
+  }
+}
+
+/** 该列对应的照片对象（动态 photo 列读 metrics[column.id]）。 */
+export function rowPhoto(row: ReportRow, column?: ReportColumn): ReportPhoto | null {
+  if (!column) return row.photo ?? null;
+  const value = rawValue(row, column);
+  if (value && typeof value === 'object' && !Array.isArray(value)) return value as ReportPhoto;
+  if (value === null || value === undefined) return null;
+  return row.photo ?? null;
+}
+
+/** 该列对应的选盟对象（动态 pick 列读 metrics[column.id]）。 */
+export function rowPick(row: ReportRow, column?: ReportColumn): ReportPick | null {
+  if (!column) return row.pick ?? null;
+  const value = rawValue(row, column);
+  if (value && typeof value === 'object' && !Array.isArray(value)) return value as ReportPick;
+  if (value === null) return null;
+  return row.pick ?? null;
+}
+
+export function hasPhoto(row: ReportRow, column?: ReportColumn): boolean {
+  const photo = rowPhoto(row, column);
+  return Boolean(photo?.rel_path || photo?.thumb_rel_path);
 }
 
 /** 单元格显示文本；`—` 表示「还没有人观察到」，不是 0（D-009）。 */
 export function cellText(row: ReportRow, column: ReportColumn): string {
   switch (column.kind) {
-    case 'team':
-      return row.team_key?.trim() || '—';
-    case 'photo':
-      return hasPhoto(row) ? '' : '—';
-    case 'text': {
-      const value = row[column.key];
+    case 'team': {
+      const value = rawValue(row, column);
       return typeof value === 'string' && value.trim() ? value.trim() : '—';
+    }
+    case 'photo':
+      return hasPhoto(row, column) ? '' : '—';
+    case 'text': {
+      const value = rawValue(row, column);
+      if (typeof value === 'string') return value.trim() || '—';
+      if (typeof value === 'number') return formatReportNumber(value);
+      return '—';
+    }
+    case 'boolean': {
+      const value = rawValue(row, column);
+      return typeof value === 'boolean' ? (value ? '是' : '否') : '—';
     }
     case 'score':
     case 'number':
-      return formatReportNumber(row[column.key]);
+      return formatReportNumber(rawValue(row, column));
     case 'rate':
-      return formatReportRate(row[column.key]);
+      return formatReportRate(rawValue(row, column));
     case 'flower': {
-      const value = row.last60_flower;
+      const value = rawValue(row, column);
       if (typeof value === 'boolean') return value ? '会' : '不会';
       const rate = toNumber(value);
       return rate === null ? '—' : formatReportRate(rate);
     }
     case 'rp':
       // 官方场均 RP 快照（后台导入）；没导入显示占位，调用方负责加 title。
-      return formatReportRp(row[column.key]);
+      return formatReportRp(rawValue(row, column));
     case 'pick':
-      return formatPickText(row.pick);
+      return formatPickText(rowPick(row, column));
     default:
       return '—';
   }
 }
 
-/** 该格参与统计的场次数；没有 nKey 的列返回 null。 */
+/** 该格参与统计的场次数；没有 nKey 的列返回 null；show_n=false 也不显示。 */
 export function cellN(row: ReportRow, column: ReportColumn): number | null {
+  if (column.showN === false) return null;
+  if (column.metric) {
+    const n = row.metric_n?.[column.key];
+    return typeof n === 'number' && Number.isFinite(n) ? n : null;
+  }
   if (!column.nKey) return null;
   return toNumber(row[column.nKey]);
 }
@@ -266,26 +395,34 @@ function pickRank(pick: ReportPick | null | undefined): number {
 /** 参与排序的标量；null/空串视为「没有数据」，永远排最后。 */
 function sortValue(row: ReportRow, column: ReportColumn): number | string | null {
   switch (column.kind) {
-    case 'team':
-      return row.team_key?.trim() || null;
+    case 'team': {
+      const value = rawValue(row, column);
+      return typeof value === 'string' && value.trim() ? value.trim() : null;
+    }
     case 'photo': {
-      const path = row.photo?.rel_path ?? row.photo?.thumb_rel_path;
+      const photo = rowPhoto(row, column);
+      const path = photo?.rel_path ?? photo?.thumb_rel_path;
       return path || null;
     }
     case 'pick':
-      return pickRank(row.pick);
+      return pickRank(rowPick(row, column));
     case 'flower': {
-      if (typeof row.last60_flower === 'boolean') return row.last60_flower ? 1 : 0;
-      return toNumber(row.last60_flower);
+      const value = rawValue(row, column);
+      if (typeof value === 'boolean') return value ? 1 : 0;
+      return toNumber(value);
+    }
+    case 'boolean': {
+      const value = rawValue(row, column);
+      if (typeof value === 'boolean') return value ? 1 : 0;
+      return null;
     }
     case 'score':
     case 'number':
     case 'rate':
-      return toNumber(row[column.key]);
     case 'rp':
-      return toNumber(row[column.key]);
+      return toNumber(rawValue(row, column));
     default: {
-      const value = row[column.key];
+      const value = rawValue(row, column);
       if (typeof value === 'string') return value.trim() || null;
       if (typeof value === 'number') return Number.isFinite(value) ? value : null;
       return null;
@@ -347,35 +484,45 @@ function escapeCsv(value: string): string {
 
 function csvCell(row: ReportRow, column: ReportColumn): string {
   switch (column.kind) {
-    case 'team':
-      return row.team_key ?? '';
+    case 'team': {
+      const value = rawValue(row, column);
+      return typeof value === 'string' ? value : '';
+    }
     case 'photo':
-      return row.photo?.rel_path ?? '';
+      return rowPhoto(row, column)?.rel_path ?? '';
+    case 'boolean': {
+      const value = rawValue(row, column);
+      return typeof value === 'boolean' ? (value ? '是' : '否') : '';
+    }
     case 'flower': {
-      const value = row.last60_flower;
+      const value = rawValue(row, column);
       if (typeof value === 'boolean') return value ? '会' : '不会';
       const rate = toNumber(value);
       return rate === null ? '' : formatReportRate(rate);
     }
     case 'rp': {
-      const num = toNumber(row[column.key]);
+      const num = toNumber(rawValue(row, column));
       return num === null ? '' : String(num);
     }
-    case 'pick':
-      return row.pick ? formatPickText(row.pick) : '';
+    case 'pick': {
+      const pick = rowPick(row, column);
+      return pick ? formatPickText(pick) : '';
+    }
     case 'rate': {
-      const num = toNumber(row[column.key]);
+      const num = toNumber(rawValue(row, column));
       // 导出保留 API 原值（0–1 比例），方便在表格软件里自己算均值。
       return num === null ? '' : String(num);
     }
     case 'score':
     case 'number': {
-      const num = toNumber(row[column.key]);
+      const num = toNumber(rawValue(row, column));
       return num === null ? '' : String(num);
     }
     default: {
-      const value = row[column.key];
-      return typeof value === 'string' ? value.trim() : value === null || value === undefined ? '' : String(value);
+      const value = rawValue(row, column);
+      if (Array.isArray(value)) return value.map((item) => String(item)).join('、');
+      if (typeof value === 'string') return value.trim();
+      return value === null || value === undefined ? '' : String(value);
     }
   }
 }

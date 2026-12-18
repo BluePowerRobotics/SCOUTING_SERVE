@@ -16,6 +16,8 @@ interface FieldExtrasProps {
   onNoteChange?: (key: string, text: string) => void;
   /** 单选「其他」展开按钮文字（form 级 `other_group_label`） */
   otherGroupLabel?: string;
+  /** 预览模式：图片子题同样禁用上传并提示（docs/29 §4.3） */
+  imageDisabled?: boolean;
 }
 
 /**
@@ -34,6 +36,7 @@ export function FieldExtras({
   fieldNotes,
   onNoteChange,
   otherGroupLabel,
+  imageDisabled,
 }: FieldExtrasProps) {
   const [open, setOpen] = useState(true);
 
@@ -75,6 +78,7 @@ export function FieldExtras({
                 noteText={fieldNotes?.[field.key]}
                 onNoteChange={onNoteChange}
                 otherGroupLabel={otherGroupLabel}
+                imageDisabled={imageDisabled}
               />
             ))
           : null}

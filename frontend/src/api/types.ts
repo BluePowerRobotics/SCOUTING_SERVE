@@ -815,3 +815,88 @@ export interface TacticVerdict {
   decided_at?: string | null;
   [key: string]: unknown;
 }
+
+/* ------------------------------------------------------------------ */
+/* 在线表单编辑器（docs/03 §13 / docs/29 / D-173 ～ D-179）             */
+/* ------------------------------------------------------------------ */
+
+/** 编辑器只支持这两张表（`direct` 已删除）。 */
+export type EditorFormType = 'on_field' | 'off_field';
+
+/** GET /api/editor/forms/{form_type}/field-keys */
+export interface EditorFieldKeysResponse {
+  form_type: EditorFormType;
+  current_keys: string[];
+  historical_keys: string[];
+}
+
+/** POST /api/editor/forms/{form_type}/sync 请求体 */
+export interface EditorSyncRequest {
+  fields: FieldDef[];
+}
+
+/** POST /api/editor/forms/{form_type}/sync 与 restore 的响应 */
+export interface EditorSyncResponse {
+  ok: boolean;
+  changed: boolean;
+  form_type: EditorFormType;
+  config_ver?: string;
+  fields_count?: number;
+  added_keys: string[];
+  removed_keys: string[];
+  warnings: string[];
+  synced_at?: string;
+  history_id?: string | null;
+  /** 仅 restore 返回：恢复了哪一条历史版本 */
+  restored_from?: EditorRestoredFrom;
+}
+
+export interface EditorRestoredFrom {
+  id: string;
+  saved_at?: string;
+  config_ver_after?: string;
+  [key: string]: unknown;
+}
+
+/** GET /api/editor/forms/{form_type}/history?limit=20 */
+export interface EditorHistoryItem {
+  id: string;
+  saved_at: string;
+  saved_by?: string | null;
+  action: 'sync' | 'restore' | 'snapshot' | string;
+  config_ver_before?: string | null;
+  config_ver_after?: string | null;
+  field_count?: number;
+}
+
+export interface EditorHistoryResponse {
+  form_type: EditorFormType;
+  current_config_ver?: string;
+  previous_available: boolean;
+  items: EditorHistoryItem[];
+}
+
+/** POST /api/editor/forms/{form_type}/dry-run 请求体 */
+export interface EditorDryRunRequest {
+  fields: FieldDef[];
+  payload: Record<string, unknown>;
+  field_notes?: FieldNotes;
+}
+
+export interface EditorDryRunError {
+  field?: string;
+  code: string;
+  message: string;
+}
+
+/** POST /api/editor/forms/{form_type}/dry-run 响应（校验失败也返回 200） */
+export interface EditorDryRunResponse {
+  ok?: boolean;
+  valid: boolean;
+  db: { ok: boolean };
+  known_keys: string[];
+  unknown_keys: string[];
+  unknown_note_keys: string[];
+  errors: EditorDryRunError[];
+  flags: string[];
+}

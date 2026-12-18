@@ -25,6 +25,8 @@ interface FieldRendererProps {
   otherGroupLabel?: string;
   /** path_list 预设选中后要自动填的关联题（docs/03 §10.1）。 */
   onPresetFill?: (fills: Record<string, boolean | number>) => void;
+  /** 预览模式（docs/29 §4.3）：图片题禁用选择/上传并提示「预览模式不实际上传照片」。 */
+  imageDisabled?: boolean;
 }
 
 /**
@@ -43,6 +45,7 @@ export function FieldRenderer({
   onNoteChange,
   otherGroupLabel,
   onPresetFill,
+  imageDisabled,
 }: FieldRendererProps) {
   // 照片不强制（docs/03 §10.1 / D-144）：图片走独立上传端点，连「必填」标签都不该出现
   const required = field.required === true && field.type !== 'image';
@@ -161,12 +164,19 @@ export function FieldRenderer({
       ) : null}
 
       {field.type === 'image' ? (
-        <ImageField
-          field={field}
-          files={images}
-          disabled={disabled}
-          onChange={(next) => onImagesChange(field.key, next)}
-        />
+        <>
+          <ImageField
+            field={field}
+            files={images}
+            disabled={disabled || imageDisabled}
+            onChange={(next) => onImagesChange(field.key, next)}
+          />
+          {imageDisabled ? (
+            <p className="field-hint" data-testid={`preview-image-disabled-${field.key}`}>
+              预览模式不实际上传照片
+            </p>
+          ) : null}
+        </>
       ) : null}
 
       {field.type === 'path_list' ? (

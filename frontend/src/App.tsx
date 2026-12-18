@@ -4,7 +4,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { OfflineBanner } from './components/OfflineBanner';
 import { TimeOffsetBanner } from './components/TimeOffsetBanner';
-import { AUTH_EVENT, isAdmin, isLoggedIn } from './lib/auth';
+import { AUTH_EVENT, isAdmin, isEditorOrAdmin, isLoggedIn } from './lib/auth';
 import { AdminPage } from './pages/AdminPage';
 import { FormPage, type FormType } from './pages/FormPage';
 import { HomePage } from './pages/HomePage';
@@ -15,6 +15,11 @@ import { ReportPage } from './pages/ReportPage';
 import { SchedulePage } from './pages/SchedulePage';
 import { TacticPage } from './pages/TacticPage';
 import { TeamsPage } from './pages/TeamsPage';
+import { EditorEditPage } from './pages/editor/EditorEditPage';
+import { EditorHomePage } from './pages/editor/EditorHomePage';
+import { EditorPreviewPage } from './pages/editor/EditorPreviewPage';
+import { EditorSyncPage } from './pages/editor/EditorSyncPage';
+import { loadForms, useFormRevision } from './state/forms';
 import { MemberProvider } from './state/member';
 
 export function App() {
@@ -22,16 +27,17 @@ export function App() {
     <BrowserRouter>
       <AuthGate>
         <MemberProvider>
+          <FormsHotSync />
           <OfflineBanner />
           <TimeOffsetBanner />
           <ErrorBoundary>
             <Routes>
               <Route path="/" element={<HomePage />} />
               {/* 契约 §8 用连字符，任务书用下划线；两种都注册，站内链接统一用下划线。 */}
-              <Route path="/form/on_field" element={<FormPage formType="on_field" />} />
-              <Route path="/form/on-field" element={<FormPage formType="on_field" />} />
-              <Route path="/form/off_field" element={<FormPage formType="off_field" />} />
-              <Route path="/form/off-field" element={<FormPage formType="off_field" />} />
+              <Route path="/form/on_field" element={<FormRoute formType="on_field" />} />
+              <Route path="/form/on-field" element={<FormRoute formType="on_field" />} />
+              <Route path="/form/off_field" element={<FormRoute formType="off_field" />} />
+              <Route path="/form/off-field" element={<FormRoute formType="off_field" />} />
               {/* 契约 §10.8 / D-124：`/form/direct` 已删除（旧书签会落到 NotFound，页面里给了回首页的路） */}
               <Route path="/report" element={<ReportPage />} />
               <Route path="/schedule" element={<SchedulePage />} />
@@ -40,6 +46,47 @@ export function App() {
               <Route path="/memo" element={<MemoPage />} />
               {/* 管理员后台仅管理员可用：普通队员访问直接送回首页，不渲染后台。 */}
               <Route path="/admin" element={<AdminRoute />} />
+              {/* 在线表单编辑器（docs/03 §13 / docs/29）：仅 editor / admin 可进。 */}
+              <Route
+                path="/editor"
+                element={
+                  <EditorRoute>
+                    <EditorHomePage />
+                  </EditorRoute>
+                }
+              />
+              <Route
+                path="/editor/edit/:formType"
+                element={
+                  <EditorRoute>
+                    <EditorEditPage />
+                  </EditorRoute>
+                }
+              />
+              <Route
+                path="/editor/preview/:formType"
+                element={
+                  <EditorRoute>
+                    <EditorPreviewPage />
+                  </EditorRoute>
+                }
+              />
+              <Route
+                path="/editor/sync"
+                element={
+                  <EditorRoute>
+                    <EditorSyncPage />
+                  </EditorRoute>
+                }
+              />
+              <Route
+                path="/editor/*"
+                element={
+                  <EditorRoute>
+                    <Navigate to="/editor" replace />
+                  </EditorRoute>
+                }
+              />
               <Route path="*" element={<NotFoundPage />} />
             </Routes>
           </ErrorBoundary>
@@ -80,4 +127,47 @@ function AuthGate({ children }: { children: ReactNode }) {
  */
 function AdminRoute() {
   return isAdmin() ? <AdminPage /> : <Navigate to="/" replace />;
+}
+
+/**
+ * 表单编辑器路由守卫（docs/03 §13.1）：仅 editor / admin 可进；其他身份（含公共口令登录）重定向 `/`。
+ */
+function EditorRoute({ children }: { children: ReactNode }) {
+  return isEditorOrAdmin() ? <>{children}</> : <Navigate to="/" replace />;
+}
+
+/**
+ * 队员填表路由（docs/29 §5.2 热更新）：按该表 fields 签名版本重挂载 FormPage。
+ * 仅当该表 fields 签名变化时 useFormRevision 才会变；另一张表、config_ver 单独变化都不会重置。
+ */
+function FormRoute({ formType }: { formType: FormType }) {
+  const revision = useFormRevision(formType);
+  return <FormPage key={`${formType}:${revision}`} formType={formType} />;
+}
+
+/**
+ * 表单热更新检测（docs/29 §5.2）：登录后的应用外壳每 30 秒 + 页面重新可见 + 窗口聚焦时
+ * 重新请求 GET /api/config/forms。state/forms 会比较各表 fields 的 formSig：只有签名变化的表
+ * 更新缓存并通知页面；config_ver 变化但 fields 未变（如改 my_team_keys）不作废草稿、不重置。
+ */
+function FormsHotSync() {
+  useEffect(() => {
+    const refresh = () => {
+      // 弱网/失败保持现有缓存不动，等下一次触发
+      void loadForms(true).catch(() => undefined);
+    };
+    const timer = window.setInterval(refresh, 30_000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    const onFocus = () => refresh();
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, []);
+  return null;
 }

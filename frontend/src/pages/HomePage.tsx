@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { getHealth, logout } from '../api/client';
 import type { HealthResponse } from '../api/types';
 import { MemberPicker } from '../components/MemberPicker';
-import { clearAuth, getAuthMember, isAdmin } from '../lib/auth';
+import { clearAuth, getAuthMember, isAdmin, isEditorOrAdmin } from '../lib/auth';
 import { useMember } from '../state/member';
 import { useForms } from '../state/forms';
 import { useMembers } from '../state/members';
@@ -48,6 +48,7 @@ export function HomePage() {
   // D-154：队员码登录后身份固定，首页直接显示「我是：姓名」，不再让页面改。
   const identity = getAuthMember();
   const admin = isAdmin();
+  const editorOrAdmin = isEditorOrAdmin();
   const switchMember = useCallback(() => {
     void logout().catch(() => undefined);
     clearAuth();
@@ -238,6 +239,15 @@ export function HomePage() {
               <span>
                 <strong>管理员后台</strong>
                 <small>队员管理 · 填写日志 · 冲突裁决 · 系统维护</small>
+              </span>
+            </Link>
+          ) : null}
+          {editorOrAdmin ? (
+            <Link className="home-link" to="/editor" data-testid="nav-editor">
+              <span aria-hidden="true">✏️</span>
+              <span>
+                <strong>表单编辑器</strong>
+                <small>预览 · 编辑 · 表单设置全局同步</small>
               </span>
             </Link>
           ) : null}

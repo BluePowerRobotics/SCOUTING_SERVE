@@ -94,3 +94,14 @@ export function getAuthMember(): Identity | null {
 export function isAdmin(): boolean {
   return getAuthMember()?.key === 'admin';
 }
+
+/** 当前登录身份是否是表单编辑（docs/03 §13.1：登录码 key 固定为 "editor"）。 */
+export function isEditor(): boolean {
+  return getAuthMember()?.key === 'editor';
+}
+
+/** 表单编辑器入口（/editor*）：仅 editor / admin 可进，普通队员与公共口令登录都不行。 */
+export function isEditorOrAdmin(): boolean {
+  const key = getAuthMember()?.key;
+  return key === 'editor' || key === 'admin';
+}

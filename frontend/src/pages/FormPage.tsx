@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   ApiError,
   createResponse,
+  dryRunEditorForm,
   getScheduleMatches,
   getResponses,
   getTeams,
@@ -11,8 +12,10 @@ import {
   uploadImages,
 } from '../api/client';
 import type {
+  EditorDryRunResponse,
   FieldDef,
   FieldNotes,
+  FormDef,
   FormImages,
   FormValues,
   PathValue,
@@ -51,7 +54,7 @@ import {
   applyDraft,
   clearDraft,
   formatDraftTime,
-  loadDraft,
+  loadDraftResult,
   makeDraftKey,
   saveDraft,
   type LoadedDraft,
@@ -232,11 +235,32 @@ function pickServerFieldNotes(item: RawResponseItem | undefined): FieldNotes {
   return out;
 }
 
+/**
+ * 编辑器预览（/editor/preview/:formType）传给 FormPage 的信息：
+ * - formDef：已发布表单（表单级元数据只读沿用已发布版本，fields 换成草稿或已发布 fields）；
+ * - fields：当前预览用的原始 fields（本地编辑草稿优先，无草稿用已发布版本）；
+ * - source：给顶部横幅区分「本地编辑草稿（尚未同步）」与「已发布版本」。
+ */
+export interface FormPreviewInfo {
+  formDef: FormDef;
+  fields: FieldDef[];
+  source: 'draft' | 'published';
+}
+
 interface FormPageProps {
   formType: FormType;
+  preview?: FormPreviewInfo;
 }
 
 type UploadPhase = 'idle' | 'uploading' | 'done' | 'failed';
+
+/** 预览模式的测试提交（dry-run）结果；valid=false 时不清空所填内容。 */
+interface DryRunState {
+  status: 'loading' | 'ok' | 'error';
+  result?: EditorDryRunResponse;
+  error?: string;
+  errors?: string[];
+}
 
 interface SuccessInfo {
   id: number;
@@ -250,7 +274,8 @@ interface PrefillInfo {
   at: string;
 }
 
-export function FormPage({ formType }: FormPageProps) {
+export function FormPage({ formType, preview }: FormPageProps) {
+  const isPreview = Boolean(preview);
   const { member, setMember } = useMember();
   const { data: formsData, loading: formsLoading, error: formsError, reload: reloadForms } = useForms();
   const {
@@ -269,6 +294,8 @@ export function FormPage({ formType }: FormPageProps) {
   // 草稿：只有用户真的改过题才自动存，服务器回填的旧档案不算「未提交草稿」
   const [dirty, setDirty] = useState(false);
   const [draftNotice, setDraftNotice] = useState<LoadedDraft | null>(null);
+  // 表单已更新：草稿 formSig 与当前 fields 不一致（或旧草稿没有 formSig）→ 草稿已删除，提示重填
+  const [draftStaleNotice, setDraftStaleNotice] = useState(false);
   const draftRestoredRef = useRef('');
   // 用户真实碰过的题（含清空动作）：只用于判断「清空」意图，不能拿服务器回填值来猜
   const touchedRef = useRef<Set<string>>(new Set());
@@ -296,6 +323,8 @@ export function FormPage({ formType }: FormPageProps) {
   const [uploadError, setUploadError] = useState('');
   const [uploadedCount, setUploadedCount] = useState(0);
   const filesForUpload = useRef<File[]>([]);
+  // 预览模式的测试提交结果（dry-run；绝不写库、不上传图片）
+  const [dryRun, setDryRun] = useState<DryRunState | null>(null);
 
   // F-08：折叠状态只活在当前填写页，不写 localStorage；换表单/再填一队都回到收起。
   // 键 = 分区 key（没有分区时是 'default'）；D-161 后 on_field 不再分区，键恒为 'default'。
@@ -307,8 +336,14 @@ export function FormPage({ formType }: FormPageProps) {
   // 载入时已有补充的 key：编辑态清空后要给服务端发 null 才算删掉（PATCH 是浅合并）
   const noteBaselineRef = useRef<Set<string>>(new Set());
 
-  const formDef = formsData?.forms?.[formType] ?? null;
-  const fields = useMemo(() => visibleFields(formDef?.fields ?? []), [formDef]);
+  // 预览模式用传入的已发布表单 + 草稿/已发布 fields；普通页面用服务器缓存
+  const formDef = preview ? preview.formDef : (formsData?.forms?.[formType] ?? null);
+  // 原始 fields（含 visible:false）：本地草稿签名与热更新签名都按它计算，保证两处口径一致
+  const sourceFields = useMemo(
+    () => (preview ? preview.fields : (formDef?.fields ?? [])),
+    [preview, formDef],
+  );
+  const fields = useMemo(() => visibleFields(sourceFields), [sourceFields]);
   const fieldsByKey = useMemo(
     () => new Map(fields.map((field) => [field.key, field] as const)),
     [fields],
@@ -516,6 +551,8 @@ export function FormPage({ formType }: FormPageProps) {
 
   /* ---------------- 赛前观察：打开即载入前人档案（D-044 / D-074） ---------------- */
   useEffect(() => {
+    // 预览模式不读服务器旧档案、不叠加队员草稿：只做填写测试（体验与队员端一致）
+    if (isPreview) return;
     if (formType !== 'off_field') return;
     if (!/^\d{4,5}$/.test(teamKey)) {
       setEditingId(null);
@@ -546,7 +583,9 @@ export function FormPage({ formType }: FormPageProps) {
           // 本地未提交草稿是「叠加」在服务器旧档案上的：服务器字段全保留，
           // 草稿只覆盖自己真实存在的 key；这样编辑态提交不会把队友填的字段 null 掉。
           const fromServer = payloadToValues(fields, payload);
-          const localDraft = loadDraft(formType, teamKey, member, fields);
+          const draftResult = loadDraftResult(formType, teamKey, member, sourceFields);
+          if (draftResult.stale) setDraftStaleNotice(true);
+          const localDraft = draftResult.draft;
           setValues(localDraft ? applyDraft(fromServer, localDraft) : fromServer);
           // D-139：补充文字同样是「服务器档案 + 本地草稿叠加」，基线记下服务器已有的 key，
           // 用户清空后要发 null 才算删掉（PATCH 是浅合并）。
@@ -580,7 +619,7 @@ export function FormPage({ formType }: FormPageProps) {
         setPrefillInfo(null);
         setPrefillState('error');
       });
-  }, [formType, teamKey, fields, member]);
+  }, [formType, teamKey, fields, sourceFields, member, isPreview]);
 
   useEffect(() => {
     return () => window.clearInterval(cooldownTimer.current);
@@ -602,10 +641,14 @@ export function FormPage({ formType }: FormPageProps) {
     setDirty(false);
     draftRestoredRef.current = '';
     touchedRef.current = new Set();
+    setDraftStaleNotice(false);
+    setDryRun(null);
   }, [formType]);
 
   /* ---------------- 本地草稿：恢复 ---------------- */
   useEffect(() => {
+    // 预览模式不读/不写队员本地草稿（预览只验证草稿 fields 的填写体验）
+    if (isPreview) return;
     if (!formDef || fields.length === 0 || !draftKey || success) {
       if (!draftKey || success) setDraftNotice(null);
       return;
@@ -614,7 +657,10 @@ export function FormPage({ formType }: FormPageProps) {
     if (draftRestoredRef.current === draftKey) return;
     draftRestoredRef.current = draftKey;
 
-    const draft = loadDraft(formType, teamKey, member, fields);
+    // 草稿 formSig 与当前该表 fields 不一致（或旧草稿没有 formSig）→ 草稿已删除并提示重填
+    const draftResult = loadDraftResult(formType, teamKey, member, sourceFields);
+    if (draftResult.stale) setDraftStaleNotice(true);
+    const draft = draftResult.draft;
     if (!draft) {
       setDraftNotice(null);
       return;
@@ -631,17 +677,18 @@ export function FormPage({ formType }: FormPageProps) {
     setFormError('');
     if (draft.matchLabel) setMatchLabel(draft.matchLabel);
     setDraftNotice(draft);
-  }, [formDef, fields, draftKey, formType, teamKey, member, success]);
+  }, [formDef, fields, sourceFields, draftKey, formType, teamKey, member, success, isPreview]);
 
   /* ---------------- 本地草稿：防抖 800ms 自动保存 ---------------- */
   useEffect(() => {
+    if (isPreview) return;
     if (!formDef || fields.length === 0 || !draftKey || success || !dirty) return;
     const timer = window.setTimeout(() => {
       const saved = saveDraft(
         formType,
         teamKey,
         member,
-        fields,
+        sourceFields,
         values,
         matchLabel,
         touchedRef.current,
@@ -654,7 +701,7 @@ export function FormPage({ formType }: FormPageProps) {
     draftKey,
     dirty,
     fieldNotes,
-    fields,
+    sourceFields,
     formDef,
     formType,
     matchLabel,
@@ -662,6 +709,7 @@ export function FormPage({ formType }: FormPageProps) {
     success,
     teamKey,
     values,
+    isPreview,
   ]);
 
   const startCooldown = useCallback(() => {
@@ -678,21 +726,34 @@ export function FormPage({ formType }: FormPageProps) {
     }, 1000);
   }, []);
 
-  const setValue = useCallback((key: string, value: FormValues[string]) => {
-    // 只要控件回调发生，无论最终值是否为空，都算「用户碰过」。
-    touchedRef.current.add(key);
-    setValues((previous) => {
-      const next = { ...previous };
-      if (value === undefined) delete next[key];
-      else next[key] = value;
-      return next;
-    });
-    setDirty(true);
-  }, []);
+  const setValue = useCallback(
+    (key: string, value: FormValues[string]) => {
+      // 忽略「空 → 空」的重复回调：数字滚轮挂载时浏览器 scroll-snap 会触发一次 scroll，
+      // 110ms 后 commitIndex(0) 调 onChange(undefined)；若照单全收，会把所有数字题记成
+      // 「用户清空过」，自动保存写出带 cleared 的幽灵草稿（2026-12-18 无头验证发现：
+      // 表单已更新删除旧草稿后，这条幽灵草稿又把记录写了回来）。
+      if (value === undefined && values[key] === undefined) return;
+      // 只要控件回调发生，无论最终值是否为空，都算「用户碰过」。
+      touchedRef.current.add(key);
+      setValues((previous) => {
+        const next = { ...previous };
+        if (value === undefined) delete next[key];
+        else next[key] = value;
+        return next;
+      });
+      setDirty(true);
+    },
+    [values],
+  );
 
-  const setFieldImages = useCallback((key: string, files: File[]) => {
-    setImages((previous) => ({ ...previous, [key]: files }));
-  }, []);
+  const setFieldImages = useCallback(
+    (key: string, files: File[]) => {
+      // 预览模式不实际上传照片：不接收图片文件（payload 也不含图片）
+      if (isPreview) return;
+      setImages((previous) => ({ ...previous, [key]: files }));
+    },
+    [isPreview],
+  );
 
   /**
    * path_list 预设的 fills：只填空着的题，绝不覆盖已经填过的答案。
@@ -824,12 +885,12 @@ export function FormPage({ formType }: FormPageProps) {
   }, []);
 
   const handleTeamChange = (next: string) => {    // 切队前先把当前队的未保存改动落盘，避免 800ms 内切走丢数据
-    if (dirty && draftKey) {
+    if (!isPreview && dirty && draftKey) {
       saveDraft(
         formType,
         teamKey,
         member,
-        fields,
+        sourceFields,
         values,
         matchLabel,
         touchedRef.current,
@@ -860,7 +921,7 @@ export function FormPage({ formType }: FormPageProps) {
   };
 
   const discardDraft = () => {
-    if (draftNotice) clearDraft(formType, teamKey, member);
+    if (!isPreview && draftNotice) clearDraft(formType, teamKey, member);
     setValues({});
     setFieldNotes({});
     touchedRef.current = new Set();
@@ -871,7 +932,7 @@ export function FormPage({ formType }: FormPageProps) {
 
   const handleClearForm = () => {
     if (!window.confirm('确定清空这张表已填的内容和本地草稿吗？此操作不能撤销。')) return;
-    clearDraft(formType, teamKey, member);
+    if (!isPreview) clearDraft(formType, teamKey, member);
     setValues({});
     setImages({});
     setFieldNotes({});
@@ -925,6 +986,44 @@ export function FormPage({ formType }: FormPageProps) {
       }
       setFormError(problem);
       scrollToTop();
+      return;
+    }
+
+    // 预览模式（/editor/preview/:formType）：走 dry-run 校验，绝不调用真实答卷/上传接口
+    if (preview) {
+      setFormError('');
+      const previewPayload = buildPayload(fields, values);
+      const previewNotes = buildFieldNotes(fields, fieldNotes, values);
+      setDryRun({ status: 'loading' });
+      setSubmitting(true);
+      try {
+        const result = await dryRunEditorForm(formType, {
+          fields: preview.fields,
+          payload: previewPayload,
+          field_notes: previewNotes,
+        });
+        setDryRun({ status: 'ok', result });
+      } catch (error) {
+        if (error instanceof ApiError) {
+          const rawErrors = error.details && typeof error.details === 'object'
+            ? (error.details as Record<string, unknown>).errors
+            : undefined;
+          const errorLines = Array.isArray(rawErrors)
+            ? rawErrors.map((item) => String(item))
+            : [];
+          setDryRun({ status: 'error', error: error.message, errors: errorLines });
+        } else {
+          setDryRun({ status: 'error', error: toUserMessage(error), errors: [] });
+        }
+      } finally {
+        setSubmitting(false);
+        window.setTimeout(() => {
+          document.getElementById('dry-run-result')?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'start',
+          });
+        }, 0);
+      }
       return;
     }
 
@@ -1009,7 +1108,7 @@ export function FormPage({ formType }: FormPageProps) {
 
       if (formType === 'on_field' && matchLabel.trim()) saveLastMatchLabel(matchLabel.trim());
       // 提交成功立即清草稿；失败路径不走到这里，草稿原样保留
-      if (draftKey) clearDraft(formType, teamKey, member);
+      if (!isPreview && draftKey) clearDraft(formType, teamKey, member);
       touchedRef.current = new Set();
       setDirty(false);
       setDraftNotice(null);
@@ -1054,7 +1153,7 @@ export function FormPage({ formType }: FormPageProps) {
     scrollToTop();
   };
 
-  const title = formDef?.label ?? FORM_FALLBACK_LABEL[formType];
+  const title = `${isPreview ? '预览 · ' : ''}${formDef?.label ?? FORM_FALLBACK_LABEL[formType]}`;
 
   /* ---------------- 先选名字（E-10） ---------------- */
   if (!member) {
@@ -1083,7 +1182,7 @@ export function FormPage({ formType }: FormPageProps) {
     );
   }
 
-  if (formsLoading && !formDef) {
+  if (!preview && formsLoading && !formDef) {
     return (
       <PageShell title={title}>
         <LoadingBlock text="正在加载题目…" />
@@ -1091,7 +1190,7 @@ export function FormPage({ formType }: FormPageProps) {
     );
   }
 
-  if (formsError || !formDef) {
+  if (!preview && (formsError || !formDef)) {
     return (
       <PageShell title={title}>
         <ErrorBlock
@@ -1101,6 +1200,15 @@ export function FormPage({ formType }: FormPageProps) {
         <Link className="btn btn-secondary" to="/">
           返回首页
         </Link>
+      </PageShell>
+    );
+  }
+
+  // 预览模式由 EditorPreviewPage 保证 formDef 存在；这里兜底并让 TS 收窄类型
+  if (!formDef) {
+    return (
+      <PageShell title={title}>
+        <LoadingBlock text="正在加载题目…" />
       </PageShell>
     );
   }
@@ -1196,6 +1304,7 @@ export function FormPage({ formType }: FormPageProps) {
           onNoteChange={setFieldNote}
           otherGroupLabel={otherGroupLabel}
           onPresetFill={applyPresetFills}
+          imageDisabled={isPreview}
         />
         {extras.length > 0 ? (
           <FieldExtras
@@ -1209,6 +1318,7 @@ export function FormPage({ formType }: FormPageProps) {
             fieldNotes={fieldNotes}
             onNoteChange={setFieldNote}
             otherGroupLabel={otherGroupLabel}
+            imageDisabled={isPreview}
           />
         ) : null}
       </div>
@@ -1236,6 +1346,121 @@ export function FormPage({ formType }: FormPageProps) {
   /* ---------------- 填表 ---------------- */
   return (
     <PageShell title={title} subtitle={`填写人：${member}`}>
+      {preview ? (
+        <div
+          className="banner banner-info editor-preview-banner"
+          role="status"
+          data-testid="preview-banner"
+        >
+          <p>
+            <strong>预览模式</strong> · 当前显示的是
+            {preview.source === 'draft' ? '本地编辑草稿（尚未同步）' : '已发布版本'}；
+            提交只做校验，不写数据库、不上传图片。
+          </p>
+          <p className="field-hint">
+            这是表单编辑器的预览，不会产生答卷记录；图片题不实际上传照片。
+            <Link className="link-btn" to="/editor">
+              编辑器首页
+            </Link>
+          </p>
+        </div>
+      ) : null}
+
+      {draftStaleNotice ? (
+        <div className="banner banner-warn" role="alert" data-testid="draft-stale-banner">
+          <p>表单已更新，本地草稿已作废，请重新填写</p>
+          <div className="draft-banner-actions">
+            <button
+              type="button"
+              className="btn btn-secondary btn-small"
+              data-testid="draft-stale-dismiss"
+              onClick={() => setDraftStaleNotice(false)}
+            >
+              知道了
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {dryRun ? (
+        <section
+          className="card dry-run-panel"
+          id="dry-run-result"
+          data-testid="dry-run-result"
+          role="status"
+        >
+          <h2 className="section-title">测试提交结果（dry-run · 不写入数据库）</h2>
+          {dryRun.status === 'loading' ? (
+            <p className="field-hint">
+              <span className="spinner" aria-hidden="true" /> 正在校验（不写数据库、不上传图片）…
+            </p>
+          ) : null}
+          {dryRun.status === 'error' ? (
+            <div className="banner banner-error" role="alert">
+              <p>请求失败：{dryRun.error}</p>
+              {dryRun.errors && dryRun.errors.length > 0 ? (
+                <ul className="editor-error-list" data-testid="dry-run-request-errors">
+                  {dryRun.errors.map((line, index) => (
+                    <li key={index}>{line}</li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
+          {dryRun.status === 'ok' && dryRun.result ? (
+            <div className="dry-run-grid">
+              <p data-testid="dry-run-valid">
+                <strong>valid：</strong>
+                {dryRun.result.valid ? '通过（true）' : '未通过（false）'}
+              </p>
+              <p data-testid="dry-run-db">
+                <strong>db.ok：</strong>
+                {dryRun.result.db?.ok ? '数据库连通（true）' : '数据库不可用（false）'}
+              </p>
+              <p data-testid="dry-run-known">
+                <strong>known_keys：</strong>
+                {dryRun.result.known_keys?.length ? dryRun.result.known_keys.join('、') : '无'}
+              </p>
+              <p data-testid="dry-run-unknown">
+                <strong>unknown_keys：</strong>
+                {dryRun.result.unknown_keys?.length ? dryRun.result.unknown_keys.join('、') : '无'}
+              </p>
+              <p data-testid="dry-run-unknown-notes">
+                <strong>unknown_note_keys：</strong>
+                {dryRun.result.unknown_note_keys?.length
+                  ? dryRun.result.unknown_note_keys.join('、')
+                  : '无'}
+              </p>
+              <p>
+                <strong>flags：</strong>
+                {dryRun.result.flags?.length ? dryRun.result.flags.join('、') : '无'}
+              </p>
+              <div className="dry-run-errors">
+                <p>
+                  <strong>errors：</strong>
+                </p>
+                {dryRun.result.errors?.length ? (
+                  <ul className="editor-error-list" data-testid="dry-run-errors">
+                    {dryRun.result.errors.map((item, index) => (
+                      <li key={index}>
+                        {item.field ? `[${item.field}] ` : ''}
+                        {item.code}：{item.message}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="field-hint">无</p>
+                )}
+              </div>
+              <p className="field-hint">
+                干跑通过 ≠ 真提交：不产生记录、不占用提交序号、不写 raw_response/图片/上传目录。
+                结果未通过时已填内容不会清空，修改后可以再「测试提交」。
+              </p>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
       <section className="form-intro">
         <h2>{formDef.title ?? formDef.label}</h2>
         {formDef.description ? <p>{formDef.description}</p> : null}
@@ -1580,10 +1805,19 @@ export function FormPage({ formType }: FormPageProps) {
           <button
             type="submit"
             className="btn btn-primary btn-block btn-submit"
-            disabled={submitting || cooldown > 0}
+            disabled={submitting || (!isPreview && cooldown > 0)}
             data-testid="submit-btn"
+            data-preview={isPreview ? 'true' : undefined}
           >
-            {submitting ? '正在提交…' : cooldown > 0 ? `请稍候 ${cooldown}s` : `提交${formDef.label}`}
+            {submitting
+              ? isPreview
+                ? '正在测试…'
+                : '正在提交…'
+              : !isPreview && cooldown > 0
+                ? `请稍候 ${cooldown}s`
+                : isPreview
+                  ? '测试提交（只校验，不写入）'
+                  : `提交${formDef.label}`}
           </button>
         </div>
       </form>

@@ -6,6 +6,13 @@ import type {
   AppSettings,
   BackupResult,
   ConflictListResponse,
+  EditorDryRunRequest,
+  EditorDryRunResponse,
+  EditorFieldKeysResponse,
+  EditorFormType,
+  EditorHistoryResponse,
+  EditorSyncResponse,
+  FieldDef,
   VerdictBody,
   VerdictResult,
   FieldNotes,
@@ -109,11 +116,13 @@ function messageFromBody(body: unknown, status: number): ApiError {
       const field = typeof e.field === 'string' ? e.field : undefined;
       const serverMessage =
         typeof e.message === 'string' && hasChinese(e.message) ? e.message : '';
-      // 契约错误体允许在顶层附带额外明细（如 CONFIG_INVALID 的 errors 数组）
+      // 契约错误体允许在顶层附带额外明细（如 CONFIG_INVALID 的 errors 数组）；
+      // 编辑器增量（docs/03 §13）把 errors 放在 error 对象里，也一并收进 details.errors。
       const details: Record<string, unknown> = {};
       for (const [key, value] of Object.entries(maybe)) {
         if (key !== 'error') details[key] = value;
       }
+      if (e.errors !== undefined) details.errors = e.errors;
       return new ApiError(
         serverMessage || CODE_MESSAGES[code] || `提交失败（${status}），请稍后重试。`,
         {
@@ -710,5 +719,70 @@ export function setTimeOffset(offsetSeconds: number): Promise<TimeOffsetInfo & {
     method: 'PUT',
     body: { offset_seconds: offsetSeconds },
     timeoutMs: 8000,
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* 在线表单编辑器（docs/03 §13 / docs/29）                               */
+/* 全部需要 editor/admin 令牌；非 editor/admin 返回 403 FORBIDDEN。      */
+/* ------------------------------------------------------------------ */
+
+function editorFormPath(formType: EditorFormType, action: string): string {
+  return `/editor/forms/${encodeURIComponent(formType)}/${action}`;
+}
+
+/** 当前 key + 历史 key（编辑页标注/复用；读库失败时后端退化为 current ∪ 历史版本）。 */
+export function getEditorFieldKeys(
+  formType: EditorFormType,
+  signal?: AbortSignal,
+): Promise<EditorFieldKeysResponse> {
+  return request<EditorFieldKeysResponse>(editorFormPath(formType, 'field-keys'), {
+    signal,
+    timeoutMs: 15000,
+  });
+}
+
+/** 把该表草稿 fields 写入 forms.json 并重载（只改这张表；最后写入者胜出）。 */
+export function syncEditorForm(
+  formType: EditorFormType,
+  fields: FieldDef[],
+): Promise<EditorSyncResponse> {
+  return request<EditorSyncResponse>(editorFormPath(formType, 'sync'), {
+    method: 'POST',
+    body: { fields },
+    timeoutMs: 30000,
+  });
+}
+
+/** 该表发布历史（新的在前）。 */
+export function getEditorHistory(
+  formType: EditorFormType,
+  limit = 20,
+  signal?: AbortSignal,
+): Promise<EditorHistoryResponse> {
+  return request<EditorHistoryResponse>(
+    `${editorFormPath(formType, 'history')}${buildQuery({ limit })}`,
+    { signal, timeoutMs: 15000 },
+  );
+}
+
+/** 把该表恢复到上一版（历史中最近的、与当前已发布 fields 不同的版本）。 */
+export function restoreEditorForm(formType: EditorFormType): Promise<EditorSyncResponse> {
+  return request<EditorSyncResponse>(editorFormPath(formType, 'restore'), {
+    method: 'POST',
+    body: {},
+    timeoutMs: 30000,
+  });
+}
+
+/** 预览测试提交：只做校验 + DB 连通性检查，不写库、不上传。 */
+export function dryRunEditorForm(
+  formType: EditorFormType,
+  body: EditorDryRunRequest,
+): Promise<EditorDryRunResponse> {
+  return request<EditorDryRunResponse>(editorFormPath(formType, 'dry-run'), {
+    method: 'POST',
+    body,
+    timeoutMs: 20000,
   });
 }

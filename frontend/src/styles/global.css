@@ -5175,3 +5175,765 @@ select.text-input {
     max-width: none;
   }
 }
+
+/* ============================================================
+   在线表单编辑器（docs/29 / docs/03 §13）—— 电脑端优先
+   ============================================================ */
+
+.editor-top-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.editor-top-ver {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.editor-form-meta {
+  display: grid;
+  gap: 6px;
+}
+
+.editor-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 8px 16px;
+  font-size: 14px;
+}
+
+.editor-meta-grid dt {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.editor-meta-grid dd {
+  margin: 0;
+  word-break: break-word;
+}
+
+.editor-status-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.editor-saved-tag {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--blue-050);
+  color: var(--blue-800);
+  font-size: 12px;
+}
+
+.editor-summary-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  margin: 4px 0;
+  font-size: 14px;
+}
+
+.editor-tag {
+  display: inline-block;
+  padding: 1px 8px;
+  margin: 2px 4px 2px 0;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.editor-tag-strong {
+  border-color: var(--blue-600);
+  color: var(--blue-800);
+  background: var(--blue-050);
+}
+
+.editor-tag-new {
+  border-color: var(--ok);
+  color: var(--ok);
+  background: var(--ok-bg);
+}
+
+.editor-tag-warn {
+  border-color: var(--warn-line);
+  color: var(--warn);
+  background: var(--warn-bg);
+}
+
+.editor-fields-section {
+  margin-top: 16px;
+}
+
+.editor-fields-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.editor-fields-toolbar h2 {
+  font-size: 18px;
+  margin-right: auto;
+}
+
+.editor-field-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.editor-field-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+}
+
+.editor-field-index {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--blue-050);
+  color: var(--blue-800);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.editor-field-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.editor-field-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.editor-key {
+  font-family: Consolas, 'SFMono-Regular', Menlo, monospace;
+  font-size: 13px;
+  color: var(--muted);
+  word-break: break-all;
+}
+
+.editor-field-sub {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.editor-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: none;
+}
+
+.editor-row-actions .btn {
+  min-height: 34px;
+  padding: 4px 10px;
+}
+
+.editor-status-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.editor-status-card {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+}
+
+.editor-status-card strong {
+  font-size: 15px;
+}
+
+.editor-identity {
+  font-size: 14px;
+}
+
+.editor-identity-note {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.editor-nav {
+  display: grid;
+  gap: 10px;
+  margin: 16px 0;
+}
+
+.editor-nav-btn {
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  box-shadow: var(--shadow);
+  cursor: pointer;
+}
+
+.editor-nav-btn .big-btn-title {
+  font-size: 17px;
+}
+
+.editor-page-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 16px 0;
+}
+
+/* 题目编辑面板（覆盖式对话框） */
+.editor-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 24px 16px;
+  overflow-y: auto;
+  background: rgba(4, 28, 68, 0.55);
+}
+
+.editor-modal {
+  width: min(960px, 100%);
+  display: flex;
+  flex-direction: column;
+  margin: auto 0;
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: 0 18px 50px rgba(4, 28, 68, 0.35);
+}
+
+.editor-modal-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.editor-modal-head h2 {
+  flex: 1;
+  font-size: 18px;
+}
+
+.editor-modal-body {
+  display: grid;
+  gap: 14px;
+  padding: 14px 18px;
+  max-height: 72vh;
+  overflow-y: auto;
+}
+
+.editor-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px 14px;
+}
+
+.editor-form-row {
+  display: grid;
+  gap: 4px;
+  font-size: 14px;
+}
+
+.editor-form-row > span:first-child {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.editor-form-section {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: #fafcff;
+}
+
+.editor-form-section > h3 {
+  font-size: 15px;
+}
+
+.editor-inline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+}
+
+.editor-inline-check input {
+  width: 16px;
+  height: 16px;
+}
+
+.editor-option-row,
+.editor-preset-card {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: #fff;
+}
+
+.editor-option-row-head,
+.editor-preset-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.editor-option-row-head strong,
+.editor-preset-head strong {
+  margin-right: auto;
+  font-size: 14px;
+}
+
+.editor-option-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px 12px;
+}
+
+.editor-point-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.editor-point-row .text-input {
+  width: 92px;
+}
+
+.editor-json-textarea {
+  min-height: 64px;
+  resize: vertical;
+  font-family: Consolas, 'SFMono-Regular', Menlo, monospace;
+  font-size: 13px;
+}
+
+.editor-type-warning {
+  margin: 0;
+}
+
+.editor-modal-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--line);
+}
+
+.editor-modal-foot .editor-hint {
+  margin-right: auto;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.editor-readonly-key {
+  background: #f2f5fa;
+  color: var(--muted);
+}
+
+.editor-panel-error {
+  margin: 0;
+}
+
+/* 同步页 */
+.editor-sync-card {
+  display: grid;
+  gap: 10px;
+}
+
+.editor-sync-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.editor-sync-head h2 {
+  font-size: 18px;
+  margin-right: auto;
+}
+
+.editor-sync-ver {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.editor-sync-diff {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: #fafcff;
+  border: 1px dashed var(--line);
+}
+
+.editor-sync-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.editor-global-note {
+  margin: 0;
+}
+
+.editor-result {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: #fafcff;
+  font-size: 14px;
+}
+
+.editor-result-ok {
+  border-color: #9fceb0;
+  background: var(--ok-bg);
+}
+
+.editor-result-error {
+  border-color: #e3a9a4;
+  background: var(--danger-bg);
+}
+
+.editor-error-list,
+.editor-warning-list {
+  margin: 4px 0 0;
+  padding-left: 20px;
+  font-size: 13px;
+  word-break: break-word;
+}
+
+.editor-error-list li,
+.editor-warning-list li {
+  margin: 2px 0;
+}
+
+.editor-history {
+  display: grid;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.editor-history h3 {
+  font-size: 14px;
+}
+
+.editor-history-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+
+.editor-history-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.editor-history-action {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--blue-050);
+  color: var(--blue-800);
+  font-size: 12px;
+}
+
+.editor-history-meta {
+  color: var(--muted);
+}
+
+.editor-saved-note {
+  font-size: 13px;
+  color: var(--ok);
+}
+
+/* 预览 dry-run 结果 */
+.dry-run-panel {
+  display: grid;
+  gap: 8px;
+}
+
+.dry-run-grid {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+}
+
+.editor-preview-banner {
+  display: grid;
+  gap: 4px;
+}
+
+@media (max-width: 640px) {
+  .editor-field-row {
+    flex-wrap: wrap;
+  }
+
+  .editor-row-actions {
+    width: 100%;
+  }
+
+  .editor-modal-body {
+    max-height: none;
+  }
+}
+
+/* 题目编辑面板（与 FieldEditPanel 的类名对齐） */
+.editor-panel-section {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: #fafcff;
+}
+
+.editor-panel-section > .section-title {
+  margin: 0;
+  font-size: 15px;
+}
+
+.editor-form-label {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.editor-form-control {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.editor-check-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+}
+
+.editor-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.editor-check input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--blue-600);
+}
+
+.editor-key-select {
+  margin-bottom: 2px;
+}
+
+.editor-preserve-hint {
+  margin: 0;
+}
+
+.editor-number-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px 14px;
+}
+
+.editor-number-grid .editor-form-row {
+  align-content: start;
+}
+
+.editor-option-list {
+  display: grid;
+  gap: 8px;
+}
+
+.editor-option-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.editor-option-row .text-input {
+  flex: 1 1 130px;
+  min-width: 100px;
+}
+
+.editor-option-row .editor-option-group {
+  flex: 0 0 auto;
+  width: 130px;
+}
+
+.editor-option-primary {
+  flex: none;
+}
+
+.editor-option-index {
+  flex: none;
+  width: 22px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.editor-option-row .editor-row-actions {
+  margin-left: auto;
+}
+
+.editor-preset-fields {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.editor-preset-block {
+  display: grid;
+  gap: 8px;
+}
+
+.editor-preset-block-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.editor-point-index {
+  flex: none;
+  width: 44px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.editor-inline-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.editor-inline-field .text-input {
+  width: 78px;
+}
+
+.editor-fill-list {
+  display: grid;
+  gap: 6px;
+}
+
+.editor-fill-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.editor-fill-number {
+  flex: none;
+  width: 100px;
+}
+
+.editor-extra-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 4px 12px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: #fff;
+}
+
+.editor-modal-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.editor-modal-foot .field-error {
+  margin: 0;
+  flex: 1 1 220px;
+}
+
+.editor-summary,
+.editor-home-status {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.editor-summary .section-title,
+.editor-home-status .section-title {
+  margin: 0;
+}
+
+.editor-status-card h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.editor-status-card p {
+  margin: 0;
+  font-size: 14px;
+}
+
+.editor-status-card code {
+  font-size: 12px;
+  color: var(--muted);
+}

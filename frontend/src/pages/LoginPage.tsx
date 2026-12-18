@@ -29,8 +29,11 @@ export function LoginPage() {
       // 存完令牌立刻清空输入框，口令/码不留在页面状态里
       saveAuth(result.token, result.expires_in, result.member ?? null);
       setPassword('');
-      // 管理员口令登录：直接进管理员后台；普通队员保持原来的首页行为。
-      if (result.member?.key === 'admin' || isAdmin()) {
+      // 表单编辑口令登录：直接进编辑器首页（docs/03 §13.1）。
+      if (result.member?.key === 'editor') {
+        navigate('/editor', { replace: true });
+      } else if (result.member?.key === 'admin' || isAdmin()) {
+        // 管理员口令登录：直接进管理员后台；普通队员保持原来的首页行为。
         navigate('/admin', { replace: true });
       }
     } catch (err) {

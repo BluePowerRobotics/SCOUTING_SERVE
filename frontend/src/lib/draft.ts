@@ -16,6 +16,57 @@ interface DraftRecord {
   matchLabel?: string;
   /** 每题「+」补充文字（D-139）；可选，兼容旧草稿 */
   fieldNotes?: FieldNotes;
+  /**
+   * 该表 fields 的稳定签名（docs/29 §5.2）：读草稿时与当前 fields 比较，
+   * 不一致（或旧草稿没有该字段）就作废草稿。缺省只为兼容历史数据。
+   */
+  formSig?: string;
+}
+
+/** 已读草稿的结果：`stale` 表示草稿因表单 fields 已更新被作废（界面要提示重填）。 */
+export interface DraftLoadResult {
+  draft: LoadedDraft | null;
+  stale: boolean;
+}
+
+/**
+ * 递归稳定序列化（对象键排序、数组保持顺序、跳过 undefined 值），
+ * 用于从整份 fields 计算 formSig —— 顺序、key 与全部字段属性都参与签名。
+ */
+export function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value) ?? 'null';
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => (item === undefined ? 'null' : stableStringify(item))).join(',')}]`;
+  }
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).sort();
+  const parts: string[] = [];
+  for (const key of keys) {
+    const item = record[key];
+    if (item === undefined || typeof item === 'function' || typeof item === 'symbol') continue;
+    parts.push(`${JSON.stringify(key)}:${stableStringify(item)}`);
+  }
+  return `{${parts.join(',')}}`;
+}
+
+/**
+ * 该表 fields 的稳定签名（docs/29 §5.2）：对规范序列化后的整份 fields 做双 FNV 哈希。
+ * 包含题目顺序、key 与全部字段属性（含 help/未知旧属性）；对象键顺序不影响结果。
+ */
+export function formSig(fields: FieldDef[]): string {
+  const text = stableStringify(Array.isArray(fields) ? fields : []);
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    h1 ^= code;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 = Math.imul(h2 ^ code, 0x85ebca6b);
+    h2 ^= h2 >>> 13;
+  }
+  return `v1:${text.length}:${(h1 >>> 0).toString(16)}${(h2 >>> 0).toString(16)}`;
 }
 
 export interface LoadedDraft {
@@ -177,7 +228,12 @@ export function saveDraft(
     safeRemove(key);
     return true;
   }
-  const record: DraftRecord = { v: 1, savedAt: Date.now(), values: picked };
+  const record: DraftRecord = {
+    v: 1,
+    savedAt: Date.now(),
+    values: picked,
+    formSig: formSig(fields),
+  };
   if (cleared.length > 0) record.cleared = cleared;
   if (matchLabel && matchLabel.trim()) record.matchLabel = matchLabel.trim();
   if (Object.keys(pickedNotes).length > 0) record.fieldNotes = pickedNotes;
@@ -190,25 +246,26 @@ export function saveDraft(
 
 /**
  * 读取草稿：过期 / 损坏 / 空草稿直接删除并返回 null。
+ * 另按 docs/29 §5.2 校验 `formSig`：缺失或与该表当前 fields 不一致 → 删除草稿并标记 `stale`。
  * now 参数只为测试；正常调用用当前时间。
  */
-export function loadDraft(
+export function loadDraftResult(
   formType: string,
   teamKey: string,
   member: string,
   fields: FieldDef[],
   now = Date.now(),
-): LoadedDraft | null {
+): DraftLoadResult {
   const key = makeDraftKey(formType, teamKey, member);
   const raw = safeGet(key);
-  if (!raw) return null;
+  if (!raw) return { draft: null, stale: false };
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
     safeRemove(key);
-    return null;
+    return { draft: null, stale: false };
   }
 
   const record = parsed as Partial<DraftRecord> | null;
@@ -221,13 +278,19 @@ export function loadDraft(
     typeof record.values !== 'object'
   ) {
     safeRemove(key);
-    return null;
+    return { draft: null, stale: false };
   }
 
-  // 超过 24 小时视为昨天残留，直接清掉
+  // 超过 24 小时视为昨天残留，直接清掉（过期不等于「表单更新」，不弹作废提示）
   if (now - record.savedAt > DRAFT_TTL_MS) {
     safeRemove(key);
-    return null;
+    return { draft: null, stale: false };
+  }
+
+  // 表单已更新（或无签名的旧草稿）：删除草稿，提示「表单已更新，本地草稿已作废，请重新填写」。
+  if (typeof record.formSig !== 'string' || record.formSig !== formSig(fields)) {
+    safeRemove(key);
+    return { draft: null, stale: true };
   }
 
   const picked = pickDraftValues(fields, record.values as FormValues);
@@ -245,21 +308,38 @@ export function loadDraft(
   const count = Object.keys(picked).length;
   if (count === 0 && cleared.length === 0 && Object.keys(pickedNotes).length === 0) {
     safeRemove(key);
-    return null;
+    return { draft: null, stale: false };
   }
 
   return {
-    key,
-    savedAt: record.savedAt,
-    values: picked,
-    cleared,
-    count,
-    matchLabel:
-      typeof record.matchLabel === 'string' && record.matchLabel.trim()
-        ? record.matchLabel.trim()
-        : undefined,
-    fieldNotes: pickedNotes,
+    draft: {
+      key,
+      savedAt: record.savedAt,
+      values: picked,
+      cleared,
+      count,
+      matchLabel:
+        typeof record.matchLabel === 'string' && record.matchLabel.trim()
+          ? record.matchLabel.trim()
+          : undefined,
+      fieldNotes: pickedNotes,
+    },
+    stale: false,
   };
+}
+
+/**
+ * 兼容旧调用：只看草稿内容，不区分「没有草稿」与「表单已更新已作废」。
+ * 需要作废提示的页面用 loadDraftResult。
+ */
+export function loadDraft(
+  formType: string,
+  teamKey: string,
+  member: string,
+  fields: FieldDef[],
+  now = Date.now(),
+): LoadedDraft | null {
+  return loadDraftResult(formType, teamKey, member, fields, now).draft;
 }
 
 export function clearDraft(formType: string, teamKey: string, member: string) {

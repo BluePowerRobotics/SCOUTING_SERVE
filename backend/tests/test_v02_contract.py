@@ -98,7 +98,7 @@ def _fields(form: dict[str, Any]) -> dict[str, dict[str, Any]]:
 # ---------------------------------------------------------------------- 1. forms.json
 def test_forms_config_is_v020_without_direct(client):
     body = client.get("/api/config/forms").json()
-    assert body["config_ver"] == "0.2.0"
+    assert body["config_ver"] == "0.2.1"
 
     forms = body["forms"]
     assert list(forms) == ["on_field", "off_field"], "docs/03 §10.1：v0.2 只留 on_field / off_field"

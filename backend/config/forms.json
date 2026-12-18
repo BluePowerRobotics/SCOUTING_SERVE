@@ -21,7 +21,7 @@
     "已按 BIOBUZZ 官方手册（docs/_biobuzz_manual.txt）校对：得分物为 POLLEN 小球（7.1cm 黄）/ NECTAR 大球（9.1cm 红），2 个 HIVE 各 2 个 CELL（一场最多 4 次 TIP），4 个 FLOWER，没有攀爬与 endgame；结束阶段只有 PARK。",
     "报告读取口径见 docs/03 §10.4–§10.6 与 docs/04 §13：照片列取最新 off_field 首图，底盘取最新 off_field 否则 on_field；旧记录 interference_effect / 0–10 评分按 §10.11 映射，不回写。"
   ],
-  "config_ver": "0.2.0",
+  "config_ver": "0.2.1",
   "forms": {
     "on_field": {
       "form_type": "on_field",
@@ -200,8 +200,7 @@
           "core": true,
           "type": "boolean",
           "label": "赛末有没有停进 LOADING ZONE（PARK）",
-          "required": false,
-          "note": "BIOBUZZ 没有攀爬，结束阶段只有 PARK。"
+          "required": false
         },
         {
           "key": "can_shoot_large",

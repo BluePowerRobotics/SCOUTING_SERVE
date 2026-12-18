@@ -282,8 +282,8 @@ def test_permissions_and_form_type_guard(editor_client):
         }, (url, resp.text)
 
     # 以上 403/400 都没有改配置
-    assert read_forms(client.editor_env)["config_ver"] == "0.2.0"
-    assert db_state(client.editor_root) == ("0.2.0", 4)
+    assert read_forms(client.editor_env)["config_ver"] == "0.2.1"
+    assert db_state(client.editor_root) == ("0.2.1", 4)
 
 
 # ---------------------------------------------------------------------- field-keys
@@ -406,7 +406,7 @@ def test_sync_preserves_metadata_and_publishes(editor_client, editor_env):
     }
     assert body["ok"] is True and body["changed"] is True
     assert body["form_type"] == "on_field"
-    assert body["config_ver"] == "0.2.1"
+    assert body["config_ver"] == "0.2.2"
     assert body["fields_count"] == len(fields)
     assert body["added_keys"] == ["new_probe_key"]
     assert body["removed_keys"] == ["summary"]
@@ -421,7 +421,7 @@ def test_sync_preserves_metadata_and_publishes(editor_client, editor_env):
 
     # 磁盘：只替换目标表 fields + config_ver；_comment / 另一张表 / form 级元数据 / 字段旧属性全保留
     written = json.loads(forms_file.read_text(encoding="utf-8"))
-    assert written["config_ver"] == "0.2.1"
+    assert written["config_ver"] == "0.2.2"
     assert written["_comment"] == comment_orig
     assert written["forms"]["off_field"] == off_field_orig
     for key, value in on_field_meta.items():
@@ -440,28 +440,28 @@ def test_sync_preserves_metadata_and_publishes(editor_client, editor_env):
     ).read_bytes()
 
     # 内存 / 公开接口 / health / DB 同步更新
-    assert client.get("/api/config/forms").json()["config_ver"] == "0.2.1"
+    assert client.get("/api/config/forms").json()["config_ver"] == "0.2.2"
     assert client.get("/api/config/forms").json()["forms"]["on_field"]["fields"] == fields
     health = client.get("/api/health")
     assert health.status_code == 200, health.text
-    assert health.json()["config_ver"] == "0.2.1"
-    assert db_state(root) == ("0.2.1", 4)
+    assert health.json()["config_ver"] == "0.2.2"
+    assert db_state(root) == ("0.2.2", 4)
 
     # 发布历史：先补 snapshot（旧状态），再追加 sync；旧 forms.json 字节备份
     records = read_history_records(root)
     assert [r["action"] for r in records] == ["snapshot", "sync"]
     snapshot, sync_record = records
     assert snapshot["fields"] == original_fields
-    assert snapshot["config_ver_before"] == "0.2.0"
-    assert snapshot["config_ver_after"] == "0.2.0"
+    assert snapshot["config_ver_before"] == "0.2.1"
+    assert snapshot["config_ver_after"] == "0.2.1"
     assert snapshot["saved_by"] == "表单编辑"
     assert snapshot["field_count"] == len(original_fields)
     assert snapshot["id"]
     assert sync_record["id"] == body["history_id"]
     assert sync_record["saved_at"] == body["synced_at"]
     assert sync_record["fields"] == fields
-    assert sync_record["config_ver_before"] == "0.2.0"
-    assert sync_record["config_ver_after"] == "0.2.1"
+    assert sync_record["config_ver_before"] == "0.2.1"
+    assert sync_record["config_ver_after"] == "0.2.2"
     assert sync_record["saved_by"] == "表单编辑"
     assert sync_record["field_count"] == len(fields)
     backups = backup_files(root)
@@ -477,7 +477,7 @@ def test_sync_preserves_metadata_and_publishes(editor_client, editor_env):
     admin = login_headers(client, ADMIN_CODE)
     reloaded = client.post("/api/admin/reload-config", headers=admin)
     assert reloaded.status_code == 200, reloaded.text
-    assert reloaded.json()["config_ver"] == "0.2.1"
+    assert reloaded.json()["config_ver"] == "0.2.2"
     assert published_fields(client) == fields
 
 
@@ -507,7 +507,7 @@ def test_sync_same_fields_is_noop(editor_client):
     }
     assert body["ok"] is True and body["changed"] is False
     assert body["form_type"] == "on_field"
-    assert body["config_ver"] == "0.2.0"
+    assert body["config_ver"] == "0.2.1"
     assert body["fields_count"] == len(fields)
     assert body["added_keys"] == []
     assert body["removed_keys"] == []
@@ -519,9 +519,9 @@ def test_sync_same_fields_is_noop(editor_client):
     assert forms_file.read_bytes() == before
     assert ctx.config.reload_count == reload_before
     assert not (root / "data" / "forms-history").exists()
-    assert db_state(root) == ("0.2.0", 4)
+    assert db_state(root) == ("0.2.1", 4)
     assert published_fields(client) == fields
-    assert client.get("/api/config/forms").json()["config_ver"] == "0.2.0"
+    assert client.get("/api/config/forms").json()["config_ver"] == "0.2.1"
     assert not history_path(root).exists()
     assert backup_files(root) == []
 
@@ -554,7 +554,7 @@ def test_sync_reused_history_key_warns(editor_client):
     second = sync(client, rebuilt)
     assert second.status_code == 200, second.text
     body = second.json()
-    assert body["config_ver"] == "0.2.2"
+    assert body["config_ver"] == "0.2.3"
     assert body["added_keys"] == ["summary", "legacy_raw_key", "brand_new_key"]
     assert body["removed_keys"] == []
     assert body["warnings"] == [
@@ -568,11 +568,11 @@ def test_sync_reused_history_key_warns(editor_client):
     assert records[0]["fields"] == original
     assert records[1]["fields"] == stripped
     assert records[2]["fields"] == rebuilt
-    assert records[2]["config_ver_before"] == "0.2.1"
-    assert records[2]["config_ver_after"] == "0.2.2"
+    assert records[2]["config_ver_before"] == "0.2.2"
+    assert records[2]["config_ver_after"] == "0.2.3"
     assert records[2]["id"] == body["history_id"]
     assert len(backup_files(root)) == 2
-    assert db_state(root) == ("0.2.2", 4)
+    assert db_state(root) == ("0.2.3", 4)
 
 
 # ---- 非法候选：CONFIG_INVALID，零副作用
@@ -669,8 +669,8 @@ def test_sync_rejects_invalid_fields_without_side_effects(editor_client, mutate,
     assert ctx.config.reload_count == reload_before
     assert not (root / "data" / "forms-history").exists()
     assert published_fields(client) == json.loads(before.decode("utf-8"))["forms"]["on_field"]["fields"]
-    assert client.get("/api/config/forms").json()["config_ver"] == "0.2.0"
-    assert db_state(root) == ("0.2.0", 4)
+    assert client.get("/api/config/forms").json()["config_ver"] == "0.2.1"
+    assert db_state(root) == ("0.2.1", 4)
 
 
 def test_sync_request_shape_errors(editor_client):
@@ -697,7 +697,7 @@ def test_sync_request_shape_errors(editor_client):
 
     assert (client.editor_config / "forms.json").read_bytes() == before
     assert not (root / "data" / "forms-history").exists()
-    assert db_state(root) == ("0.2.0", 4)
+    assert db_state(root) == ("0.2.1", 4)
 
 
 # ---------------------------------------------------------------------- off_field 隔离
@@ -723,7 +723,7 @@ def test_off_field_sync_and_restore_do_not_touch_on_field(editor_client, editor_
     body = resp.json()
     assert body["ok"] is True and body["changed"] is True
     assert body["form_type"] == "off_field"
-    assert body["config_ver"] == "0.2.1"
+    assert body["config_ver"] == "0.2.2"
     assert body["added_keys"] == ["pit_extra"]
     assert body["removed_keys"] == ["oral_note"]
     assert body["warnings"] == [
@@ -732,7 +732,7 @@ def test_off_field_sync_and_restore_do_not_touch_on_field(editor_client, editor_
     ]
 
     written = json.loads(forms_file.read_text(encoding="utf-8"))
-    assert written["config_ver"] == "0.2.1"
+    assert written["config_ver"] == "0.2.2"
     assert written["_comment"] == comment_orig
     assert written["forms"]["on_field"] == on_field_orig
     for key, value in off_field_meta.items():
@@ -752,12 +752,12 @@ def test_off_field_sync_and_restore_do_not_touch_on_field(editor_client, editor_
     rbody = restored.json()
     assert rbody["ok"] is True and rbody["changed"] is True
     assert rbody["form_type"] == "off_field"
-    assert rbody["config_ver"] == "0.2.2"
+    assert rbody["config_ver"] == "0.2.3"
     assert rbody["fields_count"] == len(original["forms"]["off_field"]["fields"])
     assert rbody["restored_from"] == {
         "id": off_records[0]["id"],
         "saved_at": off_records[0]["saved_at"],
-        "config_ver_after": "0.2.0",
+        "config_ver_after": "0.2.1",
     }
     final = json.loads(forms_file.read_text(encoding="utf-8"))
     assert final["forms"]["on_field"] == on_field_orig
@@ -765,7 +765,7 @@ def test_off_field_sync_and_restore_do_not_touch_on_field(editor_client, editor_
     assert final["forms"]["off_field"]["fields"] == original["forms"]["off_field"]["fields"]
     assert published_fields(client, "off_field") == original["forms"]["off_field"]["fields"]
     assert published_fields(client, "on_field") == original["forms"]["on_field"]["fields"]
-    assert db_state(root) == ("0.2.2", 4)
+    assert db_state(root) == ("0.2.3", 4)
 
 
 # ---------------------------------------------------------------------- history
@@ -778,7 +778,7 @@ def test_history_ordering_limit_and_previous_available(editor_client):
     assert empty.status_code == 200, empty.text
     assert empty.json() == {
         "form_type": "on_field",
-        "current_config_ver": "0.2.0",
+        "current_config_ver": "0.2.1",
         "previous_available": False,
         "items": [],
     }
@@ -794,7 +794,7 @@ def test_history_ordering_limit_and_previous_available(editor_client):
     body = resp.json()
     assert set(body) == {"form_type", "current_config_ver", "previous_available", "items"}
     assert body["form_type"] == "on_field"
-    assert body["current_config_ver"] == "0.2.1"
+    assert body["current_config_ver"] == "0.2.2"
     assert body["previous_available"] is True
     items = body["items"]
     assert [i["action"] for i in items] == ["sync", "snapshot"]
@@ -812,11 +812,11 @@ def test_history_ordering_limit_and_previous_available(editor_client):
         assert set(item) == item_keys
         assert "fields" not in item
         assert item["saved_by"] == "表单编辑"
-    assert items[0]["config_ver_before"] == "0.2.0"
-    assert items[0]["config_ver_after"] == "0.2.1"
+    assert items[0]["config_ver_before"] == "0.2.1"
+    assert items[0]["config_ver_after"] == "0.2.2"
     assert items[0]["field_count"] == len(stripped)
-    assert items[1]["config_ver_before"] == "0.2.0"
-    assert items[1]["config_ver_after"] == "0.2.0"
+    assert items[1]["config_ver_before"] == "0.2.1"
+    assert items[1]["config_ver_after"] == "0.2.1"
     assert items[1]["field_count"] == len(original)
     assert items[0]["saved_at"] == first.json()["synced_at"]
 
@@ -837,8 +837,8 @@ def test_history_ordering_limit_and_previous_available(editor_client):
     off = history(client, "off_field").json()
     assert off["items"] == []
     assert off["previous_available"] is False
-    # current_config_ver 是全局配置版本（on_field 发布后已升到 0.2.1）
-    assert off["current_config_ver"] == "0.2.1"
+    # current_config_ver 是全局配置版本（on_field 发布后已升到 0.2.2）
+    assert off["current_config_ver"] == "0.2.2"
 
 
 def test_history_corrupt_lines_are_skipped(editor_client):
@@ -929,7 +929,7 @@ def test_restore_previous_version_roundtrip(editor_client):
     }
     assert body["ok"] is True and body["changed"] is True
     assert body["form_type"] == "on_field"
-    assert body["config_ver"] == "0.2.2"
+    assert body["config_ver"] == "0.2.3"
     assert body["fields_count"] == len(original)
     assert body["added_keys"] == ["summary"]
     assert body["removed_keys"] == []
@@ -939,15 +939,15 @@ def test_restore_previous_version_roundtrip(editor_client):
     assert body["restored_from"] == {
         "id": snapshot["id"],
         "saved_at": snapshot["saved_at"],
-        "config_ver_after": "0.2.0",
+        "config_ver_after": "0.2.1",
     }
     assert body["history_id"] and body["history_id"] != snapshot["id"]
     assert body["synced_at"]
 
     # 文件 / 内存 / DB / 历史
     assert published_fields(client) == original
-    assert client.get("/api/config/forms").json()["config_ver"] == "0.2.2"
-    assert db_state(root) == ("0.2.2", 4)
+    assert client.get("/api/config/forms").json()["config_ver"] == "0.2.3"
+    assert db_state(root) == ("0.2.3", 4)
     written = json.loads(forms_file.read_text(encoding="utf-8"))
     assert written["forms"]["on_field"]["fields"] == original
     assert forms_file.read_bytes() != forms_before_restore
@@ -957,14 +957,14 @@ def test_restore_previous_version_roundtrip(editor_client):
     restore_record = records[2]
     assert restore_record["id"] == body["history_id"]
     assert restore_record["fields"] == original
-    assert restore_record["config_ver_before"] == "0.2.1"
-    assert restore_record["config_ver_after"] == "0.2.2"
+    assert restore_record["config_ver_before"] == "0.2.2"
+    assert restore_record["config_ver_after"] == "0.2.3"
     assert restore_record["saved_by"] == "表单编辑"
     assert len(backup_files(root)) == 2
 
     # 恢复后 previous_available 仍为 true（最近且与当前不同的版本是 sync 的 stripped）
     h = history(client).json()
-    assert h["current_config_ver"] == "0.2.2"
+    assert h["current_config_ver"] == "0.2.3"
     assert h["previous_available"] is True
     assert [i["action"] for i in h["items"]] == ["restore", "sync", "snapshot"]
 
@@ -972,7 +972,7 @@ def test_restore_previous_version_roundtrip(editor_client):
     second = restore(client)
     assert second.status_code == 200, second.text
     sbody = second.json()
-    assert sbody["config_ver"] == "0.2.3"
+    assert sbody["config_ver"] == "0.2.4"
     assert sbody["restored_from"]["id"] == sync_record["id"]
     assert sbody["added_keys"] == []
     assert sbody["removed_keys"] == ["summary"]
@@ -983,9 +983,9 @@ def test_restore_previous_version_roundtrip(editor_client):
     records = read_history_records(root)
     assert [r["action"] for r in records] == ["snapshot", "sync", "restore", "restore"]
     assert records[3]["fields"] == stripped
-    assert records[3]["config_ver_before"] == "0.2.2"
-    assert records[3]["config_ver_after"] == "0.2.3"
-    assert db_state(root) == ("0.2.3", 4)
+    assert records[3]["config_ver_before"] == "0.2.3"
+    assert records[3]["config_ver_after"] == "0.2.4"
+    assert db_state(root) == ("0.2.4", 4)
     assert history(client).json()["previous_available"] is True
 
 
@@ -1002,7 +1002,7 @@ def test_restore_without_history_returns_no_previous(editor_client):
     }
     assert forms_file.read_bytes() == before
     assert not (root / "data" / "forms-history").exists()
-    assert db_state(root) == ("0.2.0", 4)
+    assert db_state(root) == ("0.2.1", 4)
 
     # 无请求体也走同一错误（请求形状没问题）
     resp = restore(client)
@@ -1027,8 +1027,8 @@ def test_restore_rejects_invalid_previous_version(editor_client):
         "saved_at": "2026-12-18T00:00:00+08:00",
         "saved_by": "破坏者",
         "action": "sync",
-        "config_ver_before": "0.2.0",
-        "config_ver_after": "0.2.1",
+        "config_ver_before": "0.2.1",
+        "config_ver_after": "0.2.2",
         "fields": [{"key": "bad_probe", "type": "weird", "label": "坏字段"}],
         "field_count": 1,
     }
@@ -1045,8 +1045,8 @@ def test_restore_rejects_invalid_previous_version(editor_client):
     # 零副作用（历史文件本身只多了测试追加的那一行）
     assert forms_file.read_bytes() == before
     assert published_fields(client) == stripped
-    assert client.get("/api/config/forms").json()["config_ver"] == "0.2.1"
-    assert db_state(root) == ("0.2.1", 4)
+    assert client.get("/api/config/forms").json()["config_ver"] == "0.2.2"
+    assert db_state(root) == ("0.2.2", 4)
     assert backup_files(root) == backups_before
     records = read_history_records(root)
     assert [r["id"] for r in records][-1] == "bad-previous-version"
@@ -1125,10 +1125,10 @@ def test_dry_run_ok_and_does_not_write(editor_client):
     assert forms_file.read_bytes() == before_forms
     assert uploads_snapshot(root) == before_uploads
     assert raw_response_count(root) == before_responses
-    assert db_state(root) == before_db_ver == ("0.2.0", 4)
+    assert db_state(root) == before_db_ver == ("0.2.1", 4)
     assert not (root / "data" / "forms-history").exists()
     assert published_fields(client) == fields
-    assert client.get("/api/config/forms").json()["config_ver"] == "0.2.0"
+    assert client.get("/api/config/forms").json()["config_ver"] == "0.2.1"
 
     # 缺省 field_notes（不传）也可以
     resp = dry_run(client, {"fields": fields, "payload": {"ball_jam": True}})
@@ -1261,7 +1261,7 @@ def test_dry_run_request_and_config_errors(editor_client):
     assert forms_file.read_bytes() == before
     assert not (root / "data" / "forms-history").exists()
     assert raw_response_count(root) == 0
-    assert db_state(root) == ("0.2.0", 4)
+    assert db_state(root) == ("0.2.1", 4)
 
 
 def test_dry_run_db_unavailable(editor_client):
@@ -1281,7 +1281,7 @@ def test_dry_run_db_unavailable(editor_client):
     assert resp.json() == {"error": {"code": "DB_UNAVAILABLE", "message": "数据库连接失败"}}
     assert forms_file.read_bytes() == before
     assert raw_response_count(root) == 0
-    assert db_state(root) == ("0.2.0", 4)
+    assert db_state(root) == ("0.2.1", 4)
 
     # 恢复 DB 路径后同一请求 200
     ok = dry_run(client, {"fields": fields, "payload": {"ball_jam": True}})
@@ -1334,18 +1334,18 @@ def test_concurrent_sync_last_writer_wins(editor_client, editor_env):
             result = future.result(timeout=30)
             assert result["ok"] is True and result["changed"] is True
 
-    # 两个请求都成功，且版本严格递增：先写者 0.2.1，后写者 0.2.2
-    assert sorted(r["config_ver"] for r in results) == ["0.2.1", "0.2.2"]
+    # 两个请求都成功，且版本严格递增：先写者 0.2.2，后写者 0.2.3
+    assert sorted(r["config_ver"] for r in results) == ["0.2.2", "0.2.3"]
     final_written = json.loads(forms_file.read_text(encoding="utf-8"))
     final_fields = final_written["forms"]["on_field"]["fields"]
     assert final_fields in (variant_a, variant_b)
-    # 最后写盘者与版本 0.2.2 的返回结果一致（同一把锁内完成写盘 + 返回）
+    # 最后写盘者与版本 0.2.3 的返回结果一致（同一把锁内完成写盘 + 返回）
     last = max(results, key=lambda r: r["config_ver"])
-    assert final_written["config_ver"] == "0.2.2"
-    assert last["config_ver"] == "0.2.2"
+    assert final_written["config_ver"] == "0.2.3"
+    assert last["config_ver"] == "0.2.3"
     assert published_fields(client) == final_fields
-    assert client.get("/api/config/forms").json()["config_ver"] == "0.2.2"
-    assert db_state(root) == ("0.2.2", 4)
+    assert client.get("/api/config/forms").json()["config_ver"] == "0.2.3"
+    assert db_state(root) == ("0.2.3", 4)
 
     # 历史：snapshot(原始) + sync + sync（第二次不重复补 snapshot）
     records = read_history_records(root)
@@ -1387,8 +1387,8 @@ def test_write_failure_rolls_back_history_and_backup(editor_client, monkeypatch)
     # 回滚：forms 字节不变、内存仍是旧配置、历史追加撤销、备份删除、DB 不变
     assert forms_file.read_bytes() == before
     assert published_fields(client) == original
-    assert client.get("/api/config/forms").json()["config_ver"] == "0.2.0"
-    assert db_state(root) == ("0.2.0", 4)
+    assert client.get("/api/config/forms").json()["config_ver"] == "0.2.1"
+    assert db_state(root) == ("0.2.1", 4)
     assert not history_path(root).exists()
     assert read_history_records(root) == []
     assert backup_files(root) == []
@@ -1396,5 +1396,5 @@ def test_write_failure_rolls_back_history_and_backup(editor_client, monkeypatch)
     monkeypatch.setattr(forms_editor, "_atomic_write", original_atomic_write)
     retry = sync(client, stripped)
     assert retry.status_code == 200, retry.text
-    assert retry.json()["config_ver"] == "0.2.1"
+    assert retry.json()["config_ver"] == "0.2.2"
     assert [r["action"] for r in read_history_records(root)] == ["snapshot", "sync"]

@@ -14,7 +14,7 @@ def test_reload_config_ok(api, client, admin_headers):
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["ok"] is True
-    assert body["config_ver"] == "0.2.0"
+    assert body["config_ver"] == "0.2.1"
     assert body["forms_count"] == 2
     assert set(body["form_types"]) == {"on_field", "off_field"}
     # 队员人数来自 config/members.json，会随队伍规模变化，不写死具体值
@@ -45,7 +45,7 @@ def test_reload_rejects_broken_config_and_keeps_old(tmp_path, monkeypatch):
     with TestClient(app) as client:
         token = client.post("/api/auth/login", json={"password": ADMIN_CODE}).json()["token"]
         client.headers.update({"Authorization": f"Bearer {token}"})
-        assert client.get("/api/config/forms").json()["config_ver"] == "0.2.0"
+        assert client.get("/api/config/forms").json()["config_ver"] == "0.2.1"
 
         (cfg / "forms.json").write_text("{ 这不是 JSON", encoding="utf-8")
         broken = client.post("/api/admin/reload-config")
@@ -54,7 +54,7 @@ def test_reload_rejects_broken_config_and_keeps_old(tmp_path, monkeypatch):
         assert body["error"]["code"] == "CONFIG_INVALID"
         assert body["errors"], "必须逐条告诉用户哪里错了"
         # 旧配置继续服务，前端拿到的还是上一版
-        assert client.get("/api/config/forms").json()["config_ver"] == "0.2.0"
+        assert client.get("/api/config/forms").json()["config_ver"] == "0.2.1"
 
         shutil.copy(CONFIG_DIR / "forms.json", cfg / "forms.json")
         fixed = client.post("/api/admin/reload-config")

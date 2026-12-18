@@ -1,0 +1,418 @@
+{
+  "_comment": "报告配置（docs/03 §14）：默认复刻旧硬编码口径。overview.columns 为总览列；tactic.blocks 为战术块，tactic.settings 为固定附加块展示上限（null=不限）。由 GET /api/config/reports 下发，POST /api/editor/reports/{overview|tactic}/sync 发布，独立版本 report_ver。",
+  "report_ver": "1.0.0",
+  "reports": {
+    "overview": {
+      "columns": [
+        {
+          "id": "team_key",
+          "label": "队号",
+          "kind": "team_key",
+          "visible": true
+        },
+        {
+          "id": "photo",
+          "label": "照片",
+          "kind": "photo",
+          "visible": true
+        },
+        {
+          "id": "drivetrain",
+          "label": "底盘类型",
+          "kind": "metric",
+          "visible": true,
+          "format": "text",
+          "show_n": false,
+          "sources": [
+            {
+              "id": "off_drivetrain",
+              "form": "off_field",
+              "key": "drivetrain",
+              "label": "场下"
+            },
+            {
+              "id": "on_drivetrain",
+              "form": "on_field",
+              "key": "drivetrain",
+              "label": "场上"
+            }
+          ],
+          "processor": {
+            "type": "first_non_empty"
+          }
+        },
+        {
+          "id": "auto_stability",
+          "label": "自动稳定",
+          "kind": "metric",
+          "visible": true,
+          "format": "score",
+          "show_n": true,
+          "sources": [
+            {
+              "id": "park",
+              "form": "on_field",
+              "key": "auto_park",
+              "label": "自动泊车"
+            },
+            {
+              "id": "balls",
+              "form": "on_field",
+              "key": "auto_balls",
+              "label": "自动球数"
+            },
+            {
+              "id": "attempts",
+              "form": "on_field",
+              "key": "auto_shot_attempts",
+              "label": "自动尝试数"
+            }
+          ],
+          "processor": {
+            "type": "builtin",
+            "name": "auto_stability"
+          }
+        },
+        {
+          "id": "avg_teleop_cycles",
+          "label": "循环数",
+          "kind": "metric",
+          "visible": true,
+          "format": "number",
+          "show_n": true,
+          "sources": [
+            {
+              "id": "cycles",
+              "form": "on_field",
+              "key": "teleop_cycles"
+            }
+          ],
+          "processor": {
+            "type": "mean",
+            "source": "cycles",
+            "dropOutOfRange": true
+          }
+        },
+        {
+          "id": "last60_flower",
+          "label": "末60s花区",
+          "kind": "metric",
+          "visible": true,
+          "format": "boolean",
+          "show_n": false,
+          "sources": [
+            {
+              "id": "score_focus",
+              "form": "on_field",
+              "key": "score_focus"
+            }
+          ],
+          "processor": {
+            "type": "builtin",
+            "name": "last60_flower"
+          }
+        },
+        {
+          "id": "avg_pollen_accuracy",
+          "label": "小球命中率",
+          "kind": "metric",
+          "visible": true,
+          "format": "percent",
+          "show_n": true,
+          "sources": [
+            {
+              "id": "pollen_accuracy",
+              "form": "on_field",
+              "key": "pollen_accuracy"
+            }
+          ],
+          "processor": {
+            "type": "mean",
+            "source": "pollen_accuracy",
+            "dropOutOfRange": true
+          }
+        },
+        {
+          "id": "avg_nectar_accuracy",
+          "label": "大球命中率",
+          "kind": "metric",
+          "visible": true,
+          "format": "percent",
+          "show_n": true,
+          "sources": [
+            {
+              "id": "nectar_accuracy",
+              "form": "on_field",
+              "key": "nectar_accuracy"
+            }
+          ],
+          "processor": {
+            "type": "mean",
+            "source": "nectar_accuracy",
+            "dropOutOfRange": true
+          }
+        },
+        {
+          "id": "avg_total_accuracy",
+          "label": "总命中率",
+          "kind": "metric",
+          "visible": true,
+          "format": "percent",
+          "show_n": true,
+          "sources": [
+            {
+              "id": "total_accuracy",
+              "form": "on_field",
+              "key": "total_accuracy"
+            }
+          ],
+          "processor": {
+            "type": "mean",
+            "source": "total_accuracy",
+            "dropOutOfRange": true
+          }
+        },
+        {
+          "id": "collision_score",
+          "label": "耐撞(1-5)",
+          "kind": "metric",
+          "visible": true,
+          "format": "score",
+          "show_n": true,
+          "sources": [
+            {
+              "id": "collision_effect",
+              "form": "on_field",
+              "key": "collision_effect"
+            }
+          ],
+          "processor": {
+            "type": "builtin",
+            "name": "collision_score"
+          }
+        },
+        {
+          "id": "defense_score",
+          "label": "防守强度(1-5)",
+          "kind": "metric",
+          "visible": true,
+          "format": "score",
+          "show_n": true,
+          "sources": [
+            {
+              "id": "defense_rating",
+              "form": "on_field",
+              "key": "defense_rating"
+            }
+          ],
+          "processor": {
+            "type": "mean",
+            "source": "defense_rating",
+            "dropOutOfRange": true,
+            "legacyRating": true
+          }
+        },
+        {
+          "id": "speed_score",
+          "label": "速度印象(1-5)",
+          "kind": "metric",
+          "visible": true,
+          "format": "score",
+          "show_n": true,
+          "sources": [
+            {
+              "id": "speed_rating",
+              "form": "on_field",
+              "key": "speed_rating"
+            }
+          ],
+          "processor": {
+            "type": "mean",
+            "source": "speed_rating",
+            "dropOutOfRange": true,
+            "legacyRating": true
+          }
+        },
+        {
+          "id": "rp_estimate",
+          "label": "RP贡献",
+          "kind": "rp",
+          "visible": true
+        },
+        {
+          "id": "pick",
+          "label": "建议选盟",
+          "kind": "pick",
+          "visible": true
+        },
+        {
+          "id": "avg_near_accuracy",
+          "label": "近端命中",
+          "kind": "metric",
+          "visible": true,
+          "format": "percent",
+          "show_n": true,
+          "sources": [],
+          "processor": {
+            "type": "mean",
+            "dropOutOfRange": true
+          }
+        },
+        {
+          "id": "avg_far_accuracy",
+          "label": "远端命中",
+          "kind": "metric",
+          "visible": true,
+          "format": "percent",
+          "show_n": true,
+          "sources": [],
+          "processor": {
+            "type": "mean",
+            "dropOutOfRange": true
+          }
+        }
+      ]
+    },
+    "tactic": {
+      "blocks": [
+        {
+          "id": "hot_zones",
+          "kind": "tap_dots",
+          "title": "① 热区",
+          "visible": true,
+          "sources": [
+            {
+              "id": "pollen",
+              "form": "on_field",
+              "key": "pollen_zone_dots",
+              "label": "小球",
+              "color": "#0f9d58"
+            },
+            {
+              "id": "nectar",
+              "form": "on_field",
+              "key": "nectar_zone_dots",
+              "label": "大球",
+              "color": "#f29900"
+            }
+          ],
+          "processor": {
+            "type": "merge_dedup",
+            "limit": 30,
+            "verdictOverride": true
+          }
+        },
+        {
+          "id": "flower",
+          "kind": "rate",
+          "title": "② 是否做花朵",
+          "visible": true,
+          "sources": [
+            {
+              "id": "flower_owned",
+              "form": "on_field",
+              "key": "flower_owned",
+              "label": "做花"
+            }
+          ],
+          "processor": {
+            "type": "rate",
+            "window": {
+              "mode": "latest",
+              "count": 5
+            },
+            "dropOutOfRange": true
+          }
+        },
+        {
+          "id": "collision",
+          "kind": "collision",
+          "title": "③ 耐撞性",
+          "visible": true,
+          "sources": [
+            {
+              "id": "collision_effect",
+              "form": "on_field",
+              "key": "collision_effect",
+              "label": "耐撞症状"
+            }
+          ],
+          "processor": {
+            "type": "collision_score",
+            "mapping": {
+              "tip_over": 1,
+              "drop": 2,
+              "yaw": 2,
+              "fine": 4
+            },
+            "limit": null
+          }
+        },
+        {
+          "id": "defense_points",
+          "kind": "tap_dots",
+          "title": "④ 防守位置",
+          "visible": true,
+          "sources": [
+            {
+              "id": "defense_points",
+              "form": "on_field",
+              "key": "defense_points",
+              "label": "防守",
+              "color": "#1a73e8"
+            }
+          ],
+          "processor": {
+            "type": "merge_dedup",
+            "limit": 30,
+            "verdictOverride": true
+          }
+        },
+        {
+          "id": "teleop_paths",
+          "kind": "paths",
+          "title": "⑤ 手动路径",
+          "visible": true,
+          "sources": [
+            {
+              "id": "teleop_paths",
+              "form": "on_field",
+              "key": "teleop_paths",
+              "label": "手动路径",
+              "color": "#0b57d0"
+            }
+          ],
+          "processor": {
+            "type": "dedup_all",
+            "limit": null
+          }
+        },
+        {
+          "id": "auto_paths",
+          "kind": "paths",
+          "title": "⑥ 自动路径",
+          "visible": true,
+          "allyOnly": true,
+          "sources": [
+            {
+              "id": "auto_paths",
+              "form": "on_field",
+              "key": "auto_paths",
+              "label": "自动路径",
+              "color": "#059669"
+            }
+          ],
+          "processor": {
+            "type": "dedup_all",
+            "limit": null
+          }
+        }
+      ],
+      "settings": {
+        "conflicts_limit": 10,
+        "summaries_limit": 10,
+        "photos_limit": 6
+      }
+    }
+  }
+}

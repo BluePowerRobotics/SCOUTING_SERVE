@@ -76,6 +76,31 @@ def forms_history_backups_dir() -> Path:
     return forms_history_dir() / "backups"
 
 
+def report_history_dir() -> Path:
+    """报告编辑器的发布历史目录（docs/03 §14.6 / D-185）。
+
+    ``<数据根>/data/report-history/``：按报告类型 append-only 的 JSONL 历史 + 旧
+    reports.json 原始字节备份（``backups/`` 子目录）。与 scouting.db 同级，尊重
+    SCOUTING_DATA_ROOT，落在 git 忽略的 ``data/`` 下，**绝不写入 git 跟踪路径**。
+    """
+    return data_root() / "data" / "report-history"
+
+
+def report_history_path(report_type: str) -> Path:
+    """某份报告的历史文件：``data/report-history/<report_type>.jsonl``。"""
+    return report_history_dir() / f"{report_type}.jsonl"
+
+
+def report_history_backups_dir() -> Path:
+    """每次写入 reports.json 前另存的旧文件原始字节备份目录。"""
+    return report_history_dir() / "backups"
+
+
+def reports_path() -> Path:
+    """报告配置（docs/03 §14 / D-182）：``config_dir()/reports.json``。"""
+    return config_dir() / "reports.json"
+
+
 def uploads_dir() -> Path:
     """图片原图 + 缩略图目录（按 YYYYMM 分子目录）。"""
     return data_root() / "uploads"

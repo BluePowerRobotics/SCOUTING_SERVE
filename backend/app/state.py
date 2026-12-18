@@ -7,11 +7,13 @@ from pathlib import Path
 from typing import Any
 
 from .core.config_store import ConfigStore
+from .core.report_store import ReportStore
 
 
 @dataclass
 class AppState:
     config: ConfigStore
+    reports: ReportStore
     capability: dict[str, Any]
     env: str
     db_file: Path

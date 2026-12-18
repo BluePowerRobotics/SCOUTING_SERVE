@@ -21,6 +21,13 @@ def get_forms(request: Request) -> Response:
     return json_with_etag(request, ctx.config.public_forms_doc())
 
 
+@router.get("/config/reports")
+def get_reports(request: Request) -> Response:
+    """报告配置（docs/03 §14.5）：登录可读；不含顶层 _comment；ETag/304 同 forms。"""
+    ctx = get_ctx(request)
+    return json_with_etag(request, ctx.reports.public_doc())
+
+
 @router.get("/members")
 def get_members(request: Request) -> Response:
     ctx = get_ctx(request)

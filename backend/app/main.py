@@ -30,11 +30,24 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from . import API_VERSION
 from .api import admin as admin_api
 from .api import auth as auth_api
-from .api import config_api, editor as editor_api, export_api, health, images, matches, memos, reports, responses, teams
+from .api import ( 
+    config_api,
+    editor as editor_api,
+    editor_reports,
+    export_api,
+    health,
+    images,
+    matches,
+    memos,
+    reports,
+    responses,
+    teams,
+)
 from .api import settings as settings_api
 from .core.config_store import ConfigError, ConfigStore
 from .core.errors import error_body, install_error_handlers
 from .core.logging_setup import configure_logging, log_event
+from .core.report_store import ReportStore
 from .core.middleware import (
     AuthMiddleware,
     BodyLimitMiddleware,
@@ -129,6 +142,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.error("配置校验失败，拒绝启动：%s", "；".join(exc.errors))
         raise RuntimeError("配置校验失败，拒绝启动：" + "；".join(exc.errors)) from exc
 
+    report_store = ReportStore()
+    try:
+        report_store.load()
+    except ConfigError as exc:
+        logger.error("报告配置校验失败，拒绝启动：%s", "；".join(exc.errors))
+        raise RuntimeError("报告配置校验失败，拒绝启动：" + "；".join(exc.errors)) from exc
+
     db_file = db_path()
     with connection(db_file) as conn:
         capability = init_db(conn, store.config_ver)
@@ -142,6 +162,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     app.state.ctx = AppState(
         config=store,
+        reports=report_store,
         capability=capability,
         env=env,
         db_file=db_file,
@@ -292,6 +313,7 @@ def create_app() -> FastAPI:
     app.include_router(export_api.router)
     app.include_router(admin_api.router)
     app.include_router(editor_api.router)
+    app.include_router(editor_reports.router)
 
     @app.get("/robots.txt", include_in_schema=False)
     def robots() -> PlainTextResponse:

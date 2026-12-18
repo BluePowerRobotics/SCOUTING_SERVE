@@ -27,6 +27,9 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response
 
 from ..core.errors import ApiError
+from ..core.report_config import tactic_settings, visible_blocks, visible_columns
+from ..core.report_defaults import default_overview_report, default_tactic_report
+from ..core.report_engine import RowSet, TeamView, compute_blocks, compute_metrics
 from ..core.timeutil import to_local_iso, utc_now
 from ..core.validation import extract_path_list, extract_points
 from ..core.verdicts import load_verdicts, newest_by_field, public_verdict, verdicts_for_team
@@ -186,6 +189,44 @@ def _on_field_rows(conn: sqlite3.Connection, team_key: str | None = None) -> lis
         params.append(team_key)
     sql += " ORDER BY created_at, id"
     return conn.execute(sql, params).fetchall()
+
+
+def _off_field_rows(conn: sqlite3.Connection, team_key: str) -> list[sqlite3.Row]:
+    """某队全部未作废的场下档案记录（报告引擎的 off_field 来源，按时间正序）。"""
+    return conn.execute(
+        "SELECT * FROM raw_response WHERE form_type = 'off_field' AND is_superseded = 0"
+        " AND team_key = ? ORDER BY created_at, id",
+        (team_key,),
+    ).fetchall()
+
+
+def _bounds_by_form(store: Any) -> dict[str, dict[str, tuple[float | None, float | None]]]:
+    """两张表单的字段边界；store 为 None 时不给边界（报告引擎按无边界处理）。"""
+    if store is None:
+        return {"on_field": {}, "off_field": {}}
+    return {
+        "on_field": _bounds_of(store, "on_field"),
+        "off_field": _bounds_of(store, "off_field"),
+    }
+
+
+def _team_rows_by_team(conn: sqlite3.Connection, match_label: str | None) -> dict[str, list[sqlite3.Row]]:
+    grouped: dict[str, list[sqlite3.Row]] = {}
+    for row in _on_field_rows(conn):
+        if match_label and row["match_label"] != match_label:
+            continue
+        grouped.setdefault(row["team_key"], []).append(row)
+    return grouped
+
+
+def _off_rows_by_team(conn: sqlite3.Connection) -> dict[str, list[sqlite3.Row]]:
+    grouped: dict[str, list[sqlite3.Row]] = {}
+    for row in conn.execute(
+        "SELECT * FROM raw_response WHERE form_type = 'off_field' AND is_superseded = 0"
+        " ORDER BY created_at, id"
+    ).fetchall():
+        grouped.setdefault(row["team_key"], []).append(row)
+    return grouped
 
 
 # ---------------------------------------------------------------------- v0.2 派生
@@ -439,6 +480,85 @@ def _photo(conn: sqlite3.Connection, team_key: str) -> dict[str, Any] | None:
 
 
 # ---------------------------------------------------------------------- 总览
+def build_overview_payload(
+    conn: sqlite3.Connection,
+    *,
+    category: str = "all",
+    match_label: str | None = None,
+    store: Any = None,
+    report: dict[str, Any] | None = None,
+    bounds: dict[str, dict[str, tuple[float | None, float | None]]] | None = None,
+    report_ver: str | None = None,
+    preview: bool = False,
+    warnings: list[str] | None = None,
+) -> dict[str, Any]:
+    """总览报告数据（正式接口与编辑器预览共用；旧字段全保留，新增 metrics/metric_n）。
+
+    ``report`` 缺省为内置默认配置（与旧硬编码口径等价）。
+    """
+    report = report if report is not None else default_overview_report()
+    bounds_by_form = bounds if bounds is not None else _bounds_by_form(store)
+    bounds_on = bounds_by_form.get("on_field", {})
+    column_specs = visible_columns(report)
+    teams = conn.execute("SELECT * FROM team ORDER BY team_key").fetchall()
+    picks = all_picks(conn)
+    rp_map = all_team_rp(conn)
+    order = _match_order_map(conn)
+    grouped = _team_rows_by_team(conn, match_label)
+    off_grouped = _off_rows_by_team(conn)
+
+    rows: list[dict[str, Any]] = []
+    for team_row in teams:
+        team_key = team_row["team_key"]
+        if category != "all" and _category(team_row) != category:
+            continue
+        team_rows = grouped.get(team_key, [])
+        stats = _stats(team_rows, bounds_on)
+        rp_value = rp_map.get(team_key)
+        derived = _derived(team_rows, bounds_on, rp_value)
+        photo = _photo(conn, team_key)
+        pick = picks.get(team_key)
+        view = TeamView(
+            rows=RowSet(on_field=team_rows, off_field=off_grouped.get(team_key, [])),
+            bounds=bounds_by_form,
+        )
+        metrics, metric_n = compute_metrics(
+            report,
+            view,
+            {"team_key": team_key, "photo": photo, "pick": pick, "rp": rp_value},
+        )
+        rows.append(
+            {
+                "team_key": team_key,
+                "team_name": team_row["team_name"],
+                "category": _category(team_row),
+                "match_order": order.get(team_key),
+                "photo": photo,
+                "drivetrain": _drivetrain(conn, team_key),
+                **derived,
+                "pick": pick,
+                # 这三项保留在行里（不是列）：抽屉里要用来解释「记录数」与「得分均值」
+                "record_count": stats["record_count"],
+                "avg_score": stats["avg_score"],
+                "can_shoot_large": stats["can_shoot_large"],
+                # v1 报告编辑器：按列配置计算的值（metrics 以列 id 为键；metric_n 为样本数）
+                "metrics": metrics,
+                "metric_n": metric_n,
+            }
+        )
+    payload: dict[str, Any] = {
+        "generated_at": to_local_iso(utc_now()),
+        "report_ver": None if preview else report_ver,
+        "columns": [str(column.get("label")) for column in column_specs],
+        "column_specs": column_specs,
+        "rows": _sort_rows(rows, order),
+    }
+    if preview:
+        payload["preview"] = True
+        payload["warnings"] = list(warnings or [])
+    return payload
+
+
 @router.get("/report/overview")
 def overview(
     request: Request,
@@ -448,47 +568,15 @@ def overview(
 ) -> Response:
     if category not in ("ally", "rival", "all"):
         raise ApiError(400, "VALIDATION_ERROR", "category 只能是 ally / rival / all", "category")
-    bounds = _bounds_of(get_ctx(request).config, "on_field")
-    teams = conn.execute("SELECT * FROM team ORDER BY team_key").fetchall()
-    picks = all_picks(conn)
-    rp_map = all_team_rp(conn)
-    order = _match_order_map(conn)
-
-    grouped: dict[str, list[sqlite3.Row]] = {}
-    for row in _on_field_rows(conn):
-        if match_label and row["match_label"] != match_label:
-            continue
-        grouped.setdefault(row["team_key"], []).append(row)
-
-    rows: list[dict[str, Any]] = []
-    for team_row in teams:
-        team_key = team_row["team_key"]
-        if category != "all" and _category(team_row) != category:
-            continue
-        team_rows = grouped.get(team_key, [])
-        stats = _stats(team_rows, bounds)
-        derived = _derived(team_rows, bounds, rp_map.get(team_key))
-        rows.append(
-            {
-                "team_key": team_key,
-                "team_name": team_row["team_name"],
-                "category": _category(team_row),
-                "match_order": order.get(team_key),
-                "photo": _photo(conn, team_key),
-                "drivetrain": _drivetrain(conn, team_key),
-                **derived,
-                "pick": picks.get(team_key),
-                # 这三项保留在行里（不是列）：抽屉里要用来解释「记录数」与「得分均值」
-                "record_count": stats["record_count"],
-                "avg_score": stats["avg_score"],
-                "can_shoot_large": stats["can_shoot_large"],
-            }
-        )
-    payload = {
-        "generated_at": to_local_iso(utc_now()),
-        "columns": OVERVIEW_COLUMNS,
-        "rows": _sort_rows(rows, order),
-    }
+    ctx = get_ctx(request)
+    payload = build_overview_payload(
+        conn,
+        category=category,
+        match_label=match_label,
+        store=ctx.config,
+        report=ctx.reports.report("overview"),
+        report_ver=ctx.reports.report_ver,
+    )
     return json_with_etag(request, payload)
 
 
@@ -779,13 +867,22 @@ def _opponent_payload(
     *,
     is_ally: bool = False,
     store: Any = None,
+    report_config: dict[str, Any] | None = None,
+    bounds_off: dict[str, tuple[float | None, float | None]] | None = None,
+    settings: dict[str, int | None] | None = None,
 ) -> dict[str, Any]:
+    report_config = report_config if report_config is not None else default_tactic_report()
+    settings = settings if settings is not None else tactic_settings(report_config)
+    conflicts_limit = settings.get("conflicts_limit")
+    summaries_limit = settings.get("summaries_limit")
+    photos_limit = settings.get("photos_limit")
+    photo_limit = -1 if photos_limit is None else int(photos_limit)
     team_row = conn.execute("SELECT * FROM team WHERE team_key = ?", (team_key,)).fetchone()
     rows = _on_field_rows(conn, team_key)
     stats = _stats(rows, bounds)
     rp_row = team_rp(conn, team_key)
     derived = _derived(rows, bounds, float(rp_row["rp"]) if rp_row is not None else None)
-    image_items = [attachment_dict(row) for row in team_visible_images(conn, team_key, limit=6)]
+    image_items = [attachment_dict(row) for row in team_visible_images(conn, team_key, limit=photo_limit)]
 
     # 管理员裁决（docs/03 §12.6）：只读 data/verdicts.json，不碰数据库。
     # - on_field 冲突聚合了该队全部场次；同一字段只要存在裁决（多场次取 decided_at 最新）就整条移除。
@@ -856,12 +953,15 @@ def _opponent_payload(
         if not text:
             continue
         summary_buckets.setdefault(text, []).append(str(row["submitter"] or ""))
-    summaries = [
+    all_summaries = [
         {"text": text, "count": len(set(submitters))}
         for text, submitters in sorted(
             summary_buckets.items(), key=lambda item: (-len(set(item[1])), item[0])
-        )[:TACTIC_SUMMARIES_LIMIT]
+        )
     ]
+    summaries = (
+        all_summaries if summaries_limit is None else all_summaries[: int(summaries_limit)]
+    )
 
     # 真矛盾优先占名额：merged 的条目只是「有人看得更全」，不该挤掉打架的字段。
     # 越界值（如 auto_tips 填了 7，字段声明是 0–3）不能进「多人填写不一致」：
@@ -871,6 +971,9 @@ def _opponent_payload(
     merged_items = [item for item in raw_conflicts if item.get("merged")]
     ordered_conflicts, out_of_range_conflicts = _drop_out_of_range_conflicts(real + merged_items, bounds)
     conflicts_total = len(ordered_conflicts)
+    shown_conflicts = (
+        ordered_conflicts if conflicts_limit is None else ordered_conflicts[: int(conflicts_limit)]
+    )
     conflicts = [
         {
             "field": item["field"],
@@ -878,7 +981,7 @@ def _opponent_payload(
             "counts": item["counts"],
             **({"merged": True} if item.get("merged") else {}),
         }
-        for item in ordered_conflicts[:TACTIC_CONFLICTS_LIMIT]
+        for item in shown_conflicts
     ]
 
     # 契约 §10.6：最近 5 场的 flower_owned 比例 + 耐撞症状计数。
@@ -921,6 +1024,14 @@ def _opponent_payload(
         text = verdict_drivetrain["value"].strip()
         if text:
             drivetrain = text
+
+    # 战术块（v1 报告编辑器）：用当前（或草稿）战术配置 + 本队全部 on/off field 记录计算。
+    view = TeamView(
+        rows=RowSet(on_field=rows, off_field=_off_field_rows(conn, team_key)),
+        bounds={"on_field": bounds or {}, "off_field": bounds_off or {}},
+        verdicts={field: verdict["value"] for field, verdict in on_newest.items()},
+    )
+    blocks = compute_blocks(report_config, view, is_ally=is_ally)
 
     return {
         "team_key": team_key,
@@ -990,6 +1101,8 @@ def _opponent_payload(
         # 管理员裁决：该队全部裁决记录（含 label，供战术简报「已裁决」区展示）。
         "verdicts": _verdicts_public(team_verdicts, store),
         "pick": pick_dict(_pick_row(conn, team_key)),
+        # v1 报告编辑器：按战术块配置计算的数据（以块 id 为键；旧字段全部保留）
+        "blocks": blocks,
     }
 
 
@@ -1007,13 +1120,24 @@ def extract_path_list_all(rows: list[sqlite3.Row], field_key: str) -> list[list[
     return collected
 
 
-@router.get("/report/tactic")
-def tactic_report(
-    request: Request,
+def build_tactic_payload(
+    conn: sqlite3.Connection,
+    *,
     match_label: str | None = None,
-    conn: sqlite3.Connection = Depends(get_db),
+    store: Any = None,
+    report: dict[str, Any] | None = None,
+    bounds: dict[str, dict[str, tuple[float | None, float | None]]] | None = None,
+    report_ver: str | None = None,
+    preview: bool = False,
+    warnings: list[str] | None = None,
 ) -> dict[str, Any]:
-    bounds = _bounds_of(get_ctx(request).config, "on_field")
+    """战术简报数据（正式接口与编辑器预览共用；旧字段全保留，新增 block_specs/blocks）。"""
+    report = report if report is not None else default_tactic_report()
+    bounds_by_form = bounds if bounds is not None else _bounds_by_form(store)
+    on_bounds = bounds_by_form.get("on_field", {})
+    off_bounds = bounds_by_form.get("off_field", {})
+    settings = tactic_settings(report)
+    block_specs = visible_blocks(report)
     mine = my_team_keys(conn)
     if match_label:
         # 赛程表点某场看简报：按场次名精确取场，不依赖「时间上的下一场」。
@@ -1026,7 +1150,7 @@ def tactic_report(
     else:
         match_row = next_own_match(conn, mine)
     if match_row is None:
-        return {
+        payload: dict[str, Any] = {
             "next_match": None,
             "opponents": [],
             "note": (
@@ -1034,13 +1158,19 @@ def tactic_report(
                 if mine
                 else "app_config.my_team_keys 为空，无法判断哪场是我方比赛"
             ),
+            "report_ver": None if preview else report_ver,
+            "block_specs": block_specs,
         }
+        if preview:
+            payload["preview"] = True
+            payload["warnings"] = list(warnings or [])
+        return payload
     relation = match_relation(match_row, mine)
     # FTC 2v2：同色是同盟，异色才是对手。opponents 只放真对手（D-027 修正）。
     opponent_keys = [key for key, rel in relation.items() if rel == "opponent"]
     ally_keys = [key for key, rel in relation.items() if rel == "ally"]
     schedule = match_dict(match_row)
-    return {
+    payload = {
         "next_match": {
             **schedule,
             "opponents": opponent_keys,
@@ -1048,16 +1178,53 @@ def tactic_report(
             "relation": relation,
         },
         "opponents": [
-            _opponent_payload(conn, key, bounds, store=get_ctx(request).config)
+            _opponent_payload(
+                conn,
+                key,
+                on_bounds,
+                store=store,
+                report_config=report,
+                bounds_off=off_bounds,
+                settings=settings,
+            )
             for key in opponent_keys
         ],
         "allies": [
             _opponent_payload(
-                conn, key, bounds, is_ally=True, store=get_ctx(request).config
+                conn,
+                key,
+                on_bounds,
+                is_ally=True,
+                store=store,
+                report_config=report,
+                bounds_off=off_bounds,
+                settings=settings,
             )
             for key in ally_keys
         ],
+        "report_ver": None if preview else report_ver,
+        "block_specs": block_specs,
     }
+    if preview:
+        payload["preview"] = True
+        payload["warnings"] = list(warnings or [])
+    return payload
+
+
+@router.get("/report/tactic")
+def tactic_report(
+    request: Request,
+    match_label: str | None = None,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict[str, Any]:
+    ctx = get_ctx(request)
+    return build_tactic_payload(
+        conn,
+        match_label=match_label,
+        store=ctx.config,
+        report=ctx.reports.report("tactic"),
+        report_ver=ctx.reports.report_ver,
+    )
 
 
 # ---------------------------------------------------------------------- 建议选盟

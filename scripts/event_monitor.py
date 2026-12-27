@@ -13,7 +13,7 @@ DSH 计划任务每 5 分钟调用（只播报，不改偏移）：
   2. 公网 https://scouting.bluepowerrobotics.org.cn/api/health 与首页
   3. cloudflared 进程、隧道日志新增 error/warn、访问日志新增 5xx
   4. 新上传的表单（raw_response 新增行）：表单类型 / 提交人 / 队伍 / 场次 / 冲突
-  5. 本地守护：每场赛程（含练习赛）集齐 4 支不同队伍的报告后，按该场赛程结束时间计算偏移并 PUT /api/admin/time-offset
+  5. 本地守护：每场赛程（含练习赛）收到 2 份有效赛中报告后，按该场赛程结束时间计算偏移并 PUT /api/admin/time-offset
   6. 本地守护：服务重启导致偏移归零时，自动恢复上次已应用的偏移
 
 设计约束：
@@ -77,6 +77,7 @@ PUBLIC_HOME = PUBLIC_BASE + "/"
 END_BUFFER_SECONDS = 10
 DEFAULT_MATCH_MINUTES = 6
 MAX_OFFSET_SECONDS = 7 * 24 * 3600
+REPORT_THRESHOLD = 2  # 同一场次累计 2 份有效 on_field 表单即视为比赛结束（不要求不同队伍）
 NON_MATCH_LABELS = {"战术组"}
 
 CF_ERROR_MARKERS = (
@@ -592,7 +593,7 @@ def load_match_state():
         label = str(row.get("match_label") or "").strip()
         if not label:
             continue
-        completed.setdefault(label, set()).add(str(row.get("team_key") or ""))
+        completed.setdefault(label, []).append(str(row.get("team_key") or ""))
     return matches, completed, None
 
 
@@ -727,15 +728,15 @@ def process_offset(state: dict, token: str | None, matches, completed, current_o
                 last_off = current_offset
                 restore_error = None
 
-    # 2) 找出补足 4 支不同队伍的非作废 on_field 场次。
+    # 2) 找出累计 2 份有效 on_field 表单的非作废场次（不要求不同队伍）。
     if matches is None or completed is None:
         return {"schedule_ready": False, "current_seconds": current_offset,
                 "applied_count": len(off_state.get("applied") or {}),
                 "actions": actions, "pending": []}, actions, problems, notices
 
     candidate_labels = []
-    for label, teams in completed.items():
-        if len(teams) < 4:
+    for label, reports in completed.items():
+        if len(reports) < REPORT_THRESHOLD:
             continue
         if label in NON_MATCH_LABELS or label in off_state["ignored"]:
             continue
@@ -746,13 +747,13 @@ def process_offset(state: dict, token: str | None, matches, completed, current_o
             if label not in off_state["unmatched"]:
                 off_state["unmatched"].append(label)
                 problems.append({"kind": "offset_no_match", "severity": "medium",
-                                 "detail": f"场次「{label}」已集齐 {len(teams)} 支不同队伍的赛中报告，但今日赛程中没有该场次，无法计算偏移（赛程可能尚未导入）"})
+                                 "detail": f"场次「{label}」已收到 {len(reports)} 份有效赛中表单（{len(set(reports))} 支不同队伍），但今日赛程中没有该场次，无法计算偏移（赛程可能尚未导入）"})
             continue
         if info.get("end") is None:
             if label not in off_state["missing_time"]:
                 off_state["missing_time"].append(label)
                 problems.append({"kind": "offset_no_time", "severity": "medium",
-                                 "detail": f"场次「{label}」已集齐 {len(teams)} 支不同队伍的报告，但赛程没有 scheduled_at，无法计算偏移"})
+                                 "detail": f"场次「{label}」已收到 {len(reports)} 份有效赛中表单（{len(set(reports))} 支不同队伍），但赛程没有 scheduled_at，无法计算偏移"})
             continue
         candidate_labels.append(label)
 
@@ -769,7 +770,7 @@ def process_offset(state: dict, token: str | None, matches, completed, current_o
             continue
         if not token:
             problems.append({"kind": "offset_apply", "severity": "high",
-                             "detail": f"场次「{label}」已集齐 4 支不同队伍的报告，但管理员未登录，无法修改偏移"})
+                             "detail": f"场次「{label}」已收到 {len(completed[label])} 份有效赛中表单，但管理员未登录，无法修改偏移"})
             break
         target = int(round((info["end"] - calc_now).total_seconds()))
         if abs(target) > MAX_OFFSET_SECONDS:
@@ -781,7 +782,7 @@ def process_offset(state: dict, token: str | None, matches, completed, current_o
         payload, err = put_time_offset(token, target)
         if err:
             problems.append({"kind": "offset_apply", "severity": "high",
-                             "detail": f"场次「{label}」已集齐 4 支不同队伍的报告，但修改偏移失败：{err}"})
+                             "detail": f"场次「{label}」已收到 {len(completed[label])} 份有效赛中表单，但修改偏移失败：{err}"})
             break
         before_offset = current_offset
         actual = int(payload.get("offset_seconds", target))
@@ -790,14 +791,18 @@ def process_offset(state: dict, token: str | None, matches, completed, current_o
                              "detail": f"场次「{label}」偏移设置后回读不一致：期望 {fmt_offset(target)}，实际 {fmt_offset(actual)}"})
             break
         current_offset = actual
-        expected = sorted(str(x) for x in (info.get("teams") or []))
-        reported = sorted(str(x) for x in completed[label])
-        mismatch = expected != reported
+        expected = sorted(set(str(x) for x in (info.get("teams") or [])))
+        reported = sorted(set(str(x) for x in completed[label]))
+        unexpected = sorted(set(reported) - set(expected))
+        missing = sorted(set(expected) - set(reported))
+        mismatch = bool(unexpected)
         entry = {
             "match_label": label,
             "order": order,
             "teams_reported": reported,
             "teams_expected": expected,
+            "teams_missing": missing,
+            "teams_unexpected": unexpected,
             "reports": len(completed[label]),
             "scheduled_start": info["start"].astimezone().isoformat(timespec="seconds") if info.get("start") else None,
             "scheduled_end": info["end"].astimezone().isoformat(timespec="seconds"),
@@ -817,18 +822,18 @@ def process_offset(state: dict, token: str | None, matches, completed, current_o
         off_state["last_order"] = max(order, int(off_state.get("last_order", -1)))
         actions.append({"kind": "apply", **entry})
         append_line(OFFSETS_FILE, json.dumps(entry, ensure_ascii=False))
-        notices.append(f"场次「{label}」集齐 4 支不同队伍的报告：逻辑时间对齐到该场赛程结束 {fmt_local(info['end'])}，"
+        notices.append(f"场次「{label}」已收到 {len(completed[label])} 份有效赛中表单（{len(reported)} 支不同队伍）：逻辑时间对齐到该场赛程结束 {fmt_local(info['end'])}，"
                        f"服务器偏移由 {fmt_offset(before_offset)} 调整为 {fmt_offset(actual)}")
         if mismatch:
             problems.append({"kind": "offset_team_mismatch", "severity": "medium",
-                             "detail": f"场次「{label}」报告的队伍 {reported} 与赛程登记的队伍 {expected} 不完全一致，但已按 4 支不同队伍报告计算偏移"})
+                             "detail": f"场次「{label}」出现赛程外队伍 {unexpected}（收到 {len(completed[label])} 份表单；赛程登记 {expected}），已按 {REPORT_THRESHOLD} 份表单触发偏移"})
         if offset_payload is not None:
             offset_payload.update(payload)
         last_off = actual
 
     pending = []
-    for label, teams in completed.items():
-        if len(teams) >= 4 and label not in off_state["applied"] \
+    for label, reports in completed.items():
+        if len(reports) >= REPORT_THRESHOLD and label not in off_state["applied"] \
                 and label not in off_state["skipped_older"] and label not in NON_MATCH_LABELS:
             pending.append(label)
     applied = off_state.get("applied") or {}
@@ -846,7 +851,7 @@ def process_offset(state: dict, token: str | None, matches, completed, current_o
         "schedule_matches": len(matches),
         "schedule_timed": sum(1 for m in matches.values() if m.get("end") is not None),
         "completed_labels": sorted(l for l, t in completed.items()
-                                   if len(t) >= 4 and l not in NON_MATCH_LABELS),
+                                   if len(t) >= REPORT_THRESHOLD and l not in NON_MATCH_LABELS),
         "applied_count": len(applied),
         "last_applied": last_applied,
         "actions": actions,
@@ -865,8 +870,8 @@ def build_offset_view(off_state: dict, matches, completed, current_offset,
     off_state = off_state or offset_defaults()
     applied = off_state.get("applied") or {}
     pending = []
-    for label, teams in completed.items():
-        if len(teams) >= 4 and label not in applied \
+    for label, reports in completed.items():
+        if len(reports) >= REPORT_THRESHOLD and label not in applied \
                 and label not in (off_state.get("skipped_older") or []) \
                 and label not in NON_MATCH_LABELS:
             pending.append(label)
@@ -884,7 +889,7 @@ def build_offset_view(off_state: dict, matches, completed, current_offset,
         "schedule_matches": len(matches),
         "schedule_timed": sum(1 for m in matches.values() if m.get("end") is not None),
         "completed_labels": sorted(l for l, t in completed.items()
-                                   if len(t) >= 4 and l not in NON_MATCH_LABELS),
+                                   if len(t) >= REPORT_THRESHOLD and l not in NON_MATCH_LABELS),
         "applied_count": len(applied),
         "last_applied": last_applied,
         "pending": sorted(pending),
@@ -1118,7 +1123,7 @@ def format_tick(record: dict) -> str:
         f"新表单={len(record.get('new_forms') or [])} "
         f"偏移={fmt_offset(offset.get('current_seconds'))} "
         f"赛程={offset.get('schedule_matches', 0)}场 "
-        f"已集齐4队={len(offset.get('completed_labels') or [])}"
+        f"已达标={len(offset.get('completed_labels') or [])}"
     )
 
 

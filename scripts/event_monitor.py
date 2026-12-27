@@ -524,6 +524,28 @@ def db_connect() -> sqlite3.Connection:
     return conn
 
 
+def sync_marks(current_offset) -> tuple[dict | None, str | None]:
+    """按资格赛赛程自动写 team.is_ally / is_rival。
+
+    与 HTTP 后端共用 backend/app/core/team_marks.py 的规则，避免两套口径。
+    守护进程不跑在 FastAPI 里，timeoffset 的进程内存值不可用，所以这里按
+    当前服务器偏移计算逻辑时间并显式传入。
+    """
+    try:
+        backend_dir = str(ROOT / "backend")
+        if backend_dir not in sys.path:
+            sys.path.insert(0, backend_dir)
+        from app.core.team_marks import sync_qualification_marks
+        from app.db.connection import connection as app_db_connection
+
+        now = utc_now() + timedelta(seconds=int(current_offset or 0))
+        with app_db_connection(DB_FILE) as conn:
+            result = sync_qualification_marks(conn, now=now)
+        return result, None
+    except Exception as exc:  # noqa: BLE001 - 守护事件要带原始原因
+        return None, f"自动标记失败：{type(exc).__name__}: {exc}"
+
+
 def load_new_submissions(last_id: int):
     """返回 (rows, new_last_id, db_max_id, reset_detected)。"""
     with db_connect() as conn:
@@ -1197,6 +1219,21 @@ def run_offset_cycle(timeout: float = 12.0) -> dict:
         finally:
             release_file_lock(lock_fd)
 
+    # 每轮都按当前逻辑时间重算一次资格赛标记；只有变化时才写库。
+    marks, mark_err = sync_marks(offset_summary.get("current_seconds"))
+    if mark_err:
+        problems.append({
+            "kind": "daemon_auto_marks", "severity": "high", "detail": mark_err,
+        })
+    marks_summary = None
+    if isinstance(marks, dict):
+        marks_summary = {
+            "changed": marks.get("changed") or [],
+            "changed_count": int(marks.get("changed_count") or 0),
+            "active_matches": marks.get("active_matches") or [],
+            "managed": int(marks.get("managed") or 0),
+        }
+
     severe = [p for p in problems if p.get("severity") in ("high", "medium")]
     event = {
         "time": now,
@@ -1212,6 +1249,7 @@ def run_offset_cycle(timeout: float = 12.0) -> dict:
         "actions": actions,
         "problems": problems,
         "notices": notices,
+        "marks": marks_summary,
     }
     append_line(DAEMON_FILE, json.dumps(event, ensure_ascii=False))
     local_txt = (f"200/{local.get('latency_ms')}ms" if local.get("ok")
@@ -1225,6 +1263,18 @@ def run_offset_cycle(timeout: float = 12.0) -> dict:
         append_line(DAEMON_LOG, "  " + format_problem(p))
     for n in notices:
         append_line(DAEMON_LOG, "  NOTICE " + n)
+    if marks_summary and (marks_summary.get("changed_count") or marks_summary.get("managed")):
+        append_line(
+            DAEMON_LOG,
+            f"  MARKS 变更={marks_summary.get('changed_count')} "
+            f"活跃资格赛场次={marks_summary.get('active_matches')} "
+            f"管理队伍={marks_summary.get('managed')}",
+        )
+        for change in marks_summary.get("changed") or []:
+            append_line(
+                DAEMON_LOG,
+                f"    {change.get('team_key')} {change.get('from')} -> {change.get('to')}",
+            )
     return event
 
 

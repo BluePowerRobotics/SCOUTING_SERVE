@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, File, Query, UploadFile
 
 from ..core.csvio import parse_matches_csv
 from ..core.errors import ApiError
+from ..core.team_marks import sync_qualification_marks
 from ..db.connection import transaction
 from ..db.repo import match_relation, my_team_keys, next_own_match
 from ..db.rows import match_dict
@@ -139,6 +140,13 @@ async def import_matches(
                     match["blue_2"],
                 ),
             )
+    # 用户 2026-12-27：导入资格赛赛程后自动算本队友队/对手标记。
+    # 标记失败不能让已经提交的赛程导入回滚/500；把原因作为 warning 返回，
+    # 本地守护也会按同一规则继续修正。
+    try:
+        sync_qualification_marks(conn)
+    except Exception as exc:  # noqa: BLE001 - 导入响应需要把失败原因带给管理员
+        warnings.append(f"赛程已导入，但自动刷新资格赛队友/对手标记失败：{exc}")
     return {
         "imported": imported,
         "updated": updated,

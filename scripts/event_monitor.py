@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""SCOUTING_SERVE 比赛日监测（只读观测 + 表单通知 + 自动偏移）。
+"""SCOUTING_SERVE 比赛日监测（DSH 5 分钟播报 + 本地 1 分钟偏移守护）。
 
-每 15 分钟由 DSH 计划任务调用一次：
+DSH 计划任务每 5 分钟调用（只播报，不改偏移）：
     python scripts/event_monitor.py --tick
+
+本地守护每 60 秒调用（只负责改偏移）：
+    pythonw scripts/event_monitor.py --daemon --until 2026-12-27T20:05:00
 
 监测内容：
   1. 本机 http://127.0.0.1:8000/api/health
   2. 公网 https://scouting.bluepowerrobotics.org.cn/api/health 与首页
   3. cloudflared 进程、隧道路日志新增 error/warn、访问日志新增 5xx
   4. 新上传的表单（raw_response 新增行）：表单类型 / 提交人 / 队伍 / 场次 / 冲突
-  5. 每场资格赛集齐 4 支不同队伍的报告后，按该场赛程结束时间计算偏移并 PUT /api/admin/time-offset
-  6. 服务重启导致偏移归零时，自动恢复上次已应用的偏移
+  5. 本地守护：每场资格赛集齐 4 支不同队伍的报告后，按该场赛程结束时间计算偏移并 PUT /api/admin/time-offset
+  6. 本地守护：服务重启导致偏移归零时，自动恢复上次已应用的偏移
 
 设计约束：
   - 运行日志只写到 logs/event-monitor/（已被 .gitignore 排除），不提交真实队伍数据。
@@ -35,6 +38,10 @@ import sqlite3
 import subprocess
 import sys
 import time
+try:
+    import msvcrt
+except ImportError:  # 非 Windows 上仅用于静态检查/单测
+    msvcrt = None
 import urllib.error
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
@@ -50,6 +57,12 @@ SUBMISSIONS_FILE = MON / "submissions.jsonl"
 OFFSETS_FILE = MON / "offsets.jsonl"
 ALERTS_FILE = MON / "alerts.jsonl"
 LOG_FILE = MON / "monitor.log"
+DAEMON_FILE = MON / "daemon.jsonl"
+DAEMON_LOG = MON / "daemon.log"
+DAEMON_STATUS = MON / "daemon-status.json"
+DAEMON_PID = MON / "daemon.pid"
+STATE_LOCK = MON / "state.lock"
+DAEMON_LOCK = MON / "daemon.lock"
 
 DB_FILE = ROOT / "data" / "scouting.db"
 IDENTITIES_FILE = ROOT / "data" / "identities.json"
@@ -131,6 +144,52 @@ def append_line(path: Path, line: str) -> None:
     try:
         with path.open("a", encoding="utf-8") as fh:
             fh.write(line + "\n")
+    except OSError:
+        pass
+
+
+def acquire_file_lock(path: Path, timeout: float = 30.0):
+    """Windows 跨进程文件锁；返回 fd，失败返回 None。"""
+    ensure_dir()
+    try:
+        fd = os.open(str(path), os.O_CREAT | os.O_RDWR)
+    except OSError:
+        return None
+    try:
+        if os.fstat(fd).st_size == 0:
+            os.write(fd, b"0")
+        os.lseek(fd, 0, os.SEEK_SET)
+        if msvcrt is None:
+            return fd
+        deadline = time.monotonic() + max(0.0, timeout)
+        while True:
+            try:
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                return fd
+            except OSError:
+                if time.monotonic() >= deadline:
+                    os.close(fd)
+                    return None
+                time.sleep(0.1)
+    except OSError:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        return None
+
+
+def release_file_lock(fd) -> None:
+    if fd is None:
+        return
+    try:
+        if msvcrt is not None:
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    except OSError:
+        pass
+    try:
+        os.close(fd)
     except OSError:
         pass
 
@@ -742,6 +801,7 @@ def process_offset(state: dict, token: str | None, matches, completed, current_o
             "reports": len(completed[label]),
             "scheduled_start": info["start"].astimezone().isoformat(timespec="seconds") if info.get("start") else None,
             "scheduled_end": info["end"].astimezone().isoformat(timespec="seconds"),
+            "before_offset": before_offset,
             "offset_seconds": actual,
             "time": payload.get("time"),
             "real_time": payload.get("real_time"),
@@ -795,6 +855,43 @@ def process_offset(state: dict, token: str | None, matches, completed, current_o
         "missing_time": off_state.get("missing_time", []),
     }
     return summary, actions, problems, notices
+
+
+def build_offset_view(off_state: dict, matches, completed, current_offset,
+                      offset_payload, health) -> dict:
+    """只读快照：DSH 轮询和守护进程共用，不修改偏移。"""
+    matches = matches or {}
+    completed = completed or {}
+    off_state = off_state or offset_defaults()
+    applied = off_state.get("applied") or {}
+    pending = []
+    for label, teams in completed.items():
+        if len(teams) >= 4 and label not in applied \
+                and label not in (off_state.get("skipped_older") or []) \
+                and label not in NON_MATCH_LABELS:
+            pending.append(label)
+    last_applied = None
+    if applied:
+        try:
+            last_applied = list(applied.values())[-1]
+        except IndexError:
+            last_applied = None
+    return {
+        "current_seconds": current_offset,
+        "logical_time": (offset_payload or {}).get("time") or (health or {}).get("time"),
+        "real_time": (offset_payload or {}).get("real_time") or (health or {}).get("real_time"),
+        "schedule_ready": bool(matches),
+        "schedule_matches": len(matches),
+        "schedule_timed": sum(1 for m in matches.values() if m.get("end") is not None),
+        "completed_labels": sorted(l for l, t in completed.items()
+                                   if len(t) >= 4 and l not in NON_MATCH_LABELS),
+        "applied_count": len(applied),
+        "last_applied": last_applied,
+        "pending": sorted(pending),
+        "unmatched": off_state.get("unmatched", []),
+        "missing_time": off_state.get("missing_time", []),
+        "actions": [],
+    }
 
 
 # ---------------------------------------------------------------- 一轮监测
@@ -893,7 +990,7 @@ def run_tick(timeout: float = 12.0) -> dict:
     for item in new_forms:
         append_line(SUBMISSIONS_FILE, json.dumps(item, ensure_ascii=False))
 
-    # 偏移
+    # 偏移：由本地守护进程负责修改；DSH 轮询只读取并播报，不再直接改偏移。
     matches, completed, db_err = load_match_state()
     if db_err:
         problem("db_matches", "high", db_err)
@@ -905,14 +1002,45 @@ def run_tick(timeout: float = 12.0) -> dict:
         current_offset = offset_payload.get("offset_seconds")
     if current_offset is None:
         current_offset = local.get("time_offset_seconds")
-    offset_summary, offset_actions, offset_problems, offset_notices = process_offset(
-        state, token, matches, completed, current_offset, offset_payload, local
+
+    # 本地守护进程的新增动作/问题（每 5 分钟播报一次）
+    daemon_events = read_jsonl(DAEMON_FILE)
+    last_daemon = int(state.get("last_daemon_event") or 0)
+    if len(daemon_events) < last_daemon:
+        last_daemon = 0
+    for ev in daemon_events[last_daemon:]:
+        ev_notices = ev.get("notices") or []
+        for n in ev_notices:
+            notices.append("守护：" + str(n))
+        if not ev_notices:
+            for a in ev.get("actions") or []:
+                notices.append(f"本地偏移守护已应用：场次「{a.get('match_label')}」"
+                               f"服务器偏移 {fmt_offset(a.get('before_offset'))}→{fmt_offset(a.get('offset_seconds'))}，"
+                               f"赛程结束 {fmt_local(a.get('scheduled_end'))}")
+        for p in ev.get("problems") or []:
+            problems.append({
+                "kind": "daemon_" + str(p.get("kind") or "problem"),
+                "severity": p.get("severity") or "high",
+                "detail": "本地偏移守护：" + str(p.get("detail") or ""),
+            })
+    state["last_daemon_event"] = len(daemon_events)
+
+    # 与本地守护进程串行地合并状态：保留磁盘上最新的 offset 字段。
+    lock_fd = acquire_file_lock(STATE_LOCK, 30.0)
+    save_error = None
+    if lock_fd is None:
+        save_error = "无法获取状态文件锁，本轮状态未保存"
+        problem("state_lock", "high", save_error)
+    else:
+        latest = load_json(STATE_FILE, {})
+        if isinstance(latest, dict):
+            for key in ("offset", "last_offset_summary"):
+                if key in latest:
+                    state[key] = latest[key]
+    offset_summary = build_offset_view(
+        state.get("offset") or offset_defaults(), matches, completed,
+        current_offset, offset_payload, local,
     )
-    problems.extend(offset_problems)
-    notices.extend(offset_notices)
-    if offset_actions:
-        offset_summary["actions"] = offset_actions
-    offset_summary["schedule_ready"] = bool(matches)
 
     # 汇总
     state["started"] = state.get("started") or now
@@ -932,7 +1060,6 @@ def run_tick(timeout: float = 12.0) -> dict:
     state["access_log_path"] = a_path
     state["access_offset"] = a_offset
     state["last_submission_id"] = max(new_last_id, int(state.get("last_submission_id") or 0))
-    state["last_offset_summary"] = {k: v for k, v in offset_summary.items() if k != "actions"}
 
     record = {
         "time": now,
@@ -954,7 +1081,9 @@ def run_tick(timeout: float = 12.0) -> dict:
     for key in ("local_health", "public_health", "public_home"):
         if isinstance(record.get(key), dict):
             record[key].pop("body", None)
-    write_json(STATE_FILE, state)
+    if lock_fd is not None:
+        write_json(STATE_FILE, state)
+        release_file_lock(lock_fd)
     append_line(CHECKS_FILE, json.dumps(record, ensure_ascii=False))
     for p in severe:
         append_line(ALERTS_FILE, json.dumps({"time": now, **p}, ensure_ascii=False))
@@ -1011,32 +1140,192 @@ def print_tick_report(record: dict) -> None:
           f"等待/未匹配={offset.get('pending') or []}/{offset.get('unmatched') or []}")
 
 
+# ---------------------------------------------------------------- 本地偏移守护
+def run_offset_cycle(timeout: float = 12.0) -> dict:
+    """一分钟一次：只检查表单/赛程并把偏移改对；不更新 DSH 表单游标。"""
+    ensure_dir()
+    now = now_iso()
+    problems, notices, actions = [], [], []
+    local = check_health(LOCAL_HEALTH, min(timeout, 6.0))
+    if not local.get("ok"):
+        problems.append({
+            "kind": "daemon_local_health", "severity": "high",
+            "detail": f"本地 /api/health 异常：{local.get('error') or '未知'}（{local.get('latency_ms')}ms）",
+        })
+    token, token_err = login_admin(timeout=min(timeout, 8.0))
+    if token_err:
+        problems.append({"kind": "daemon_admin_login", "severity": "high", "detail": token_err})
+    offset_payload, offset_err = (None, None)
+    if token:
+        offset_payload, offset_err = get_time_offset(token, local)
+        if offset_err and not isinstance(offset_payload, dict):
+            problems.append({"kind": "daemon_time_offset", "severity": "high", "detail": offset_err})
+    current_offset = None
+    if isinstance(offset_payload, dict):
+        current_offset = offset_payload.get("offset_seconds")
+    if current_offset is None:
+        current_offset = local.get("time_offset_seconds")
+    matches, completed, db_err = load_match_state()
+    if db_err:
+        problems.append({"kind": "daemon_db_matches", "severity": "high", "detail": db_err})
+
+    lock_fd = acquire_file_lock(STATE_LOCK, 30.0)
+    if lock_fd is None:
+        problems.append({"kind": "daemon_state_lock", "severity": "high",
+                         "detail": "无法获取状态文件锁，本轮偏移未处理"})
+        offset_summary = build_offset_view(offset_defaults(), matches, completed,
+                                           current_offset, offset_payload, local)
+    else:
+        try:
+            state = load_json(STATE_FILE, {})
+            if not isinstance(state, dict):
+                state = {}
+            offset_summary, actions, off_problems, off_notices = process_offset(
+                state, token, matches, completed, current_offset, offset_payload, local
+            )
+            problems.extend(off_problems)
+            notices.extend(off_notices)
+            state["last_offset_summary"] = {
+                k: v for k, v in offset_summary.items() if k != "actions"
+            }
+            write_json(STATE_FILE, state)
+        finally:
+            release_file_lock(lock_fd)
+
+    severe = [p for p in problems if p.get("severity") in ("high", "medium")]
+    event = {
+        "time": now,
+        "ok": not severe,
+        "pid": os.getpid(),
+        "local_health": {
+            k: local.get(k) for k in ("ok", "status", "latency_ms", "error",
+                                      "time_offset_seconds", "time", "real_time")
+        },
+        "current_seconds": offset_summary.get("current_seconds"),
+        "logical_time": offset_summary.get("logical_time"),
+        "applied_count": offset_summary.get("applied_count", 0),
+        "actions": actions,
+        "problems": problems,
+        "notices": notices,
+    }
+    append_line(DAEMON_FILE, json.dumps(event, ensure_ascii=False))
+    local_txt = (f"200/{local.get('latency_ms')}ms" if local.get("ok")
+                 else f"FAIL({local.get('error') or '-'})")
+    line = (f"{fmt_local(now)} {'OK  ' if event['ok'] else 'FAIL'} "
+            f"本地={local_txt} 偏移={fmt_offset(offset_summary.get('current_seconds'))} "
+            f"已应用={offset_summary.get('applied_count', 0)} "
+            f"动作={len(actions)} 问题={len(problems)}")
+    append_line(DAEMON_LOG, line)
+    for p in problems:
+        append_line(DAEMON_LOG, "  " + format_problem(p))
+    for n in notices:
+        append_line(DAEMON_LOG, "  NOTICE " + n)
+    return event
+
+
+def run_daemon(until_iso: str | None, timeout: float = 12.0) -> int:
+    """本地常驻：每 60 秒一轮，直到 --until（默认持续到当天结束）。"""
+    ensure_dir()
+    lock_fd = acquire_file_lock(DAEMON_LOCK, 0.0)
+    if lock_fd is None:
+        append_line(DAEMON_LOG, f"{stamp()} 已有本地偏移守护进程在运行，退出")
+        return 1
+    until = parse_dt(until_iso) if until_iso else None
+    if until is not None and until.tzinfo is None:
+        until = until.astimezone()
+    status = {
+        "running": True, "pid": os.getpid(), "started": now_iso(),
+        "until": until.isoformat(timespec="seconds") if until else None,
+        "cycles": 0, "ok_cycles": 0, "fail_cycles": 0,
+        "last_cycle": None, "last_event": None,
+    }
+    write_json(DAEMON_STATUS, status)
+    try:
+        DAEMON_PID.write_text(str(os.getpid()), encoding="utf-8")
+    except OSError:
+        pass
+    append_line(DAEMON_LOG, f"{stamp()} DAEMON START pid={os.getpid()} "
+                             f"until={until.isoformat(timespec='seconds') if until else '不限'}")
+    rc = 0
+    try:
+        while True:
+            if until is not None and now_local() >= until:
+                break
+            event = run_offset_cycle(timeout=timeout)
+            st = load_json(DAEMON_STATUS, {})
+            if not isinstance(st, dict):
+                st = {}
+            st["running"] = True
+            st["cycles"] = int(st.get("cycles") or 0) + 1
+            if event.get("ok"):
+                st["ok_cycles"] = int(st.get("ok_cycles") or 0) + 1
+            else:
+                st["fail_cycles"] = int(st.get("fail_cycles") or 0) + 1
+            st["last_cycle"] = event.get("time")
+            st["last_event"] = event
+            write_json(DAEMON_STATUS, st)
+            if until is not None:
+                remaining = (until - now_local()).total_seconds()
+                if remaining <= 0:
+                    break
+                time.sleep(min(60.0, remaining))
+            else:
+                time.sleep(60.0)
+    except KeyboardInterrupt:
+        append_line(DAEMON_LOG, f"{stamp()} DAEMON STOP pid={os.getpid()} reason=KeyboardInterrupt")
+    except Exception as exc:
+        append_line(DAEMON_LOG, f"{stamp()} DAEMON CRASH pid={os.getpid()} {type(exc).__name__}: {exc}")
+        rc = 1
+    finally:
+        st = load_json(DAEMON_STATUS, {})
+        if not isinstance(st, dict):
+            st = {}
+        st["running"] = False
+        st["stopped"] = now_iso()
+        write_json(DAEMON_STATUS, st)
+        try:
+            DAEMON_PID.unlink()
+        except OSError:
+            pass
+        append_line(DAEMON_LOG, f"{stamp()} DAEMON EXIT pid={os.getpid()} rc={rc}")
+        release_file_lock(lock_fd)
+    return rc
+
+
 # ---------------------------------------------------------------- 展示
 def print_status() -> int:
     data = load_json(STATUS_FILE, None)
     if not data:
         print("尚无监测记录（logs/event-monitor/status.json 不存在）")
+    else:
+        st = data["state"]
+        rec = data["last"]
+        print(f"最近检查：{rec['time']} 结果：{'正常' if rec['ok'] else '异常'}")
+        print(f"累计检查 {st.get('checks')} 次，正常 {st.get('ok_checks', 0)} 次，"
+              f"连续异常 {st.get('consecutive_fail', 0)} 次，告警条目 {st.get('alerts', 0)} 条")
+        print(f"开始监测：{st.get('started')}  最近正常：{st.get('last_ok')}")
+        print(format_tick(rec))
+        for item in rec.get("new_forms") or []:
+            print(format_form_line(item))
+        for p in rec.get("problems", []):
+            print("  " + format_problem(p))
+        for n in rec.get("notices", []):
+            print("  NOTICE " + n)
+        offset = rec.get("offset") or {}
+        print(f"  偏移：当前={fmt_offset(offset.get('current_seconds'))} 逻辑={offset.get('logical_time')} "
+              f"赛程={offset.get('schedule_matches', 0)} 已应用={offset.get('applied_count', 0)}")
+        if offset.get("last_applied"):
+            la = offset["last_applied"]
+            print(f"  最近应用：{la.get('match_label')} {fmt_offset(la.get('offset_seconds'))} "
+                  f"赛程结束={fmt_local(la.get('scheduled_end'))} 应用时刻={la.get('applied_at')}")
+    daemon = load_json(DAEMON_STATUS, {})
+    if isinstance(daemon, dict) and daemon:
+        print(f"本地偏移守护：{'运行中' if daemon.get('running') else '未运行'} pid={daemon.get('pid')} "
+              f"周期={daemon.get('cycles', 0)} 正常={daemon.get('ok_cycles', 0)} "
+              f"失败={daemon.get('fail_cycles', 0)} 最近={daemon.get('last_cycle')} "
+              f"直到={daemon.get('until')}")
+    if not data:
         return 1
-    st = data["state"]
-    rec = data["last"]
-    print(f"最近检查：{rec['time']} 结果：{'正常' if rec['ok'] else '异常'}")
-    print(f"累计检查 {st.get('checks')} 次，正常 {st.get('ok_checks', 0)} 次，"
-          f"连续异常 {st.get('consecutive_fail', 0)} 次，告警条目 {st.get('alerts', 0)} 条")
-    print(f"开始监测：{st.get('started')}  最近正常：{st.get('last_ok')}")
-    print(format_tick(rec))
-    for item in rec.get("new_forms") or []:
-        print(format_form_line(item))
-    for p in rec.get("problems", []):
-        print("  " + format_problem(p))
-    for n in rec.get("notices", []):
-        print("  NOTICE " + n)
-    offset = rec.get("offset") or {}
-    print(f"  偏移：当前={fmt_offset(offset.get('current_seconds'))} 逻辑={offset.get('logical_time')} "
-          f"赛程={offset.get('schedule_matches', 0)} 已应用={offset.get('applied_count', 0)}")
-    if offset.get("last_applied"):
-        la = offset["last_applied"]
-        print(f"  最近应用：{la.get('match_label')} {fmt_offset(la.get('offset_seconds'))} "
-              f"赛程结束={fmt_local(la.get('scheduled_end'))} 应用时刻={la.get('applied_at')}")
     return 0
 
 
@@ -1062,6 +1351,7 @@ def build_summary() -> dict:
     submissions = read_jsonl(SUBMISSIONS_FILE)
     offsets = read_jsonl(OFFSETS_FILE)
     alerts = read_jsonl(ALERTS_FILE)
+    daemon_events = read_jsonl(DAEMON_FILE)
     state = load_json(STATE_FILE, {})
     if not checks:
         return {"ok": False, "message": "尚无监测记录"}
@@ -1093,7 +1383,11 @@ def build_summary() -> dict:
         "offsets_applied": len(offsets),
         "offset_actions": offsets,
         "alerts": alerts,
-        "current": state.get("last_offset_summary"),
+        "daemon_cycles": len(daemon_events),
+        "daemon_ok_cycles": sum(1 for e in daemon_events if e.get("ok")),
+        "daemon_last": daemon_events[-1].get("time") if daemon_events else None,
+        "current": state.get("last_offset_summary")
+                   or (checks[-1].get("offset") if checks else None),
     }
 
 
@@ -1108,6 +1402,8 @@ def print_summary(as_json: bool = False) -> int:
     print(f"监测时段：{data['started']} → {data['last_check']}")
     print(f"检查 {data['checks']} 次，正常 {data['ok_checks']} 次，异常 {data['failed_checks']} 次，"
           f"连续异常 {data['consecutive_fail']} 次")
+    print(f"本地偏移守护 {data.get('daemon_cycles', 0)} 次，正常 {data.get('daemon_ok_cycles', 0)} 次，"
+          f"最近 {data.get('daemon_last') or '-'}")
     for key, cn in (("local_health", "本地health"), ("public_health", "公网health"),
                     ("public_home", "公网首页")):
         v = data["latency_ms"].get(key)
@@ -1144,12 +1440,16 @@ def main(argv=None) -> int:
     parser.add_argument("--status", action="store_true", help="打印最新状态")
     parser.add_argument("--summary", action="store_true", help="打印累计汇总（收尾报告）")
     parser.add_argument("--json", action="store_true", help="与 --summary 合用，输出 JSON")
+    parser.add_argument("--daemon", action="store_true", help="本地守护：每 60 秒检查并修改偏移")
+    parser.add_argument("--until", default=None, help="守护停止时间（ISO 本地时间，如 2026-12-27T20:05:00）")
     parser.add_argument("--timeout", type=float, default=12.0, help="公网探测超时秒数（默认 12）")
     args = parser.parse_args(argv)
     if args.status:
         return print_status()
     if args.summary:
         return print_summary(args.json)
+    if args.daemon:
+        return run_daemon(args.until, timeout=args.timeout)
     rec = run_tick(timeout=args.timeout)
     print_tick_report(rec)
     return 0 if rec["ok"] else 2

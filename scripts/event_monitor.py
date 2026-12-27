@@ -11,9 +11,9 @@ DSH 计划任务每 5 分钟调用（只播报，不改偏移）：
 监测内容：
   1. 本机 http://127.0.0.1:8000/api/health
   2. 公网 https://scouting.bluepowerrobotics.org.cn/api/health 与首页
-  3. cloudflared 进程、隧道路日志新增 error/warn、访问日志新增 5xx
+  3. cloudflared 进程、隧道日志新增 error/warn、访问日志新增 5xx
   4. 新上传的表单（raw_response 新增行）：表单类型 / 提交人 / 队伍 / 场次 / 冲突
-  5. 本地守护：每场资格赛集齐 4 支不同队伍的报告后，按该场赛程结束时间计算偏移并 PUT /api/admin/time-offset
+  5. 本地守护：每场赛程（含练习赛）集齐 4 支不同队伍的报告后，按该场赛程结束时间计算偏移并 PUT /api/admin/time-offset
   6. 本地守护：服务重启导致偏移归零时，自动恢复上次已应用的偏移
 
 设计约束：
